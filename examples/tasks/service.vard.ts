@@ -10,7 +10,7 @@ import {
   hasMany,
   view,
   write,
-} from "../../src/index.ts"; // In your own project: from "vard-spec"
+} from "vard-spec";
 
 const Status = enumType("TaskStatus", ["todo", "in_progress", "done"]);
 
@@ -43,8 +43,8 @@ const Task = entity("Task", {
       allow.where(
         e.exists("row.project", "p", (p) =>
           e.or(
-            e.eq(p.created_by_id!, "actor.id"),
-            e.and(e.notNull("actor.id"), e.eq(p.private!, false)),
+            e.eq(p.created_by_id, "actor.id"),
+            e.and(e.notNull("actor.id"), e.eq(p.private, false)),
           ),
         ),
       ),

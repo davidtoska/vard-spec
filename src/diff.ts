@@ -1,6 +1,78 @@
 import { compareDecimals, type VardDocument } from "vard-format";
 import { comparePolicies, sameCondition } from "./policy-diff.ts";
 
+/** Explained in docs/diff.md. */
+export const CHANGE_CODES = [
+  "ACCESS_NARROWED",
+  "ACCESS_WIDENED",
+  "CHANGED",
+  "CHOICE_SET_ADDED",
+  "CHOICE_SET_REMOVED",
+  "CLIENT_ADDED",
+  "CLIENT_REMOVED",
+  "COMMAND_ADDED",
+  "COMMAND_REMOVED",
+  "COUNT_CHANGED",
+  "CREATOR_CHANGED",
+  "DEFAULT_CHANGED",
+  "EMIT_ADDED",
+  "EMIT_REMOVED",
+  "ENTITY_ADDED",
+  "ENTITY_REMOVED",
+  "ENUM_ADDED",
+  "ENUM_REMOVED",
+  "ERROR_ADDED",
+  "ERROR_CHANGED",
+  "ERROR_REMOVED",
+  "EVENT_ADDED",
+  "EVENT_REMOVED",
+  "FIELD_ADDED",
+  "FIELD_OPENED",
+  "FIELD_REMOVED",
+  "FILE_RULES_CHANGED",
+  "FILTER_CHANGED",
+  "IDEMPOTENCY_CHANGED",
+  "INDEX_ADDED",
+  "INDEX_REMOVED",
+  "INPUT_ADDED",
+  "INPUT_REMOVED",
+  "INVARIANT_ADDED",
+  "INVARIANT_CHANGED",
+  "INVARIANT_REMOVED",
+  "LIMITS_CHANGED",
+  "NULLABLE_CHANGED",
+  "ON_DELETE_CHANGED",
+  "OPTIONAL_CHANGED",
+  "ORDER_CHANGED",
+  "OUTPUT_ADDED",
+  "OUTPUT_REMOVED",
+  "PAGE_CHANGED",
+  "PORT_ADDED",
+  "PORT_REMOVED",
+  "PORT_UNUSED",
+  "PORT_USED",
+  "PUBLIC_ACCESS",
+  "READ_ADDED",
+  "READ_REMOVED",
+  "RELATION_ADDED",
+  "RELATION_REMOVED",
+  "ROLE_ADDED",
+  "ROLE_REMOVED",
+  "SORT_ADDED",
+  "SORT_REMOVED",
+  "TARGET_CHANGED",
+  "TEXT_CHANGED",
+  "TYPE_CHANGED",
+  "UNIQUE_CHANGED",
+  "VALUE_ADDED",
+  "VALUE_REMOVED",
+  "VERSION_CHECK_CHANGED",
+  "VIEW_ADDED",
+  "VIEW_REMOVED",
+  "WRITE_ADDED",
+  "WRITE_REMOVED",
+] as const;
+
 /**
  * review: someone may see or do more than before, so a person should approve it.
  * breaking: existing clients may stop working.
@@ -8,16 +80,17 @@ import { comparePolicies, sameCondition } from "./policy-diff.ts";
  * info: safe.
  */
 export type Level = "review" | "breaking" | "data" | "info";
+export type ChangeCode = (typeof CHANGE_CODES)[number];
 export interface Change {
   level: Level;
-  code: string;
+  code: ChangeCode;
   /** JSON Pointer to the place in the new document, or in the old one if it is removed. */
   path: string;
   message: string;
 }
 
 type Obj = Record<string, any>;
-type Report = (level: Level, code: string, path: string, message: string) => void;
+type Report = (level: Level, code: ChangeCode, path: string, message: string) => void;
 
 const at = (path: string, key: string) =>
   `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
@@ -182,11 +255,11 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
       removed: (_, p) => report("breaking", "OUTPUT_REMOVED", p, "Is no longer returned."),
       both: (a, b, p) => {
         if (typeChanged(a, b)) report("breaking", "TYPE_CHANGED", p, typeMessage(a, b));
-        for (const key of ["nullable", "optional"]) {
+        for (const key of ["nullable", "optional"] as const) {
           if (Boolean(a[key]) === Boolean(b[key])) continue;
           report(
             b[key] ? "breaking" : "info",
-            `${key.toUpperCase()}_CHANGED`,
+            key === "nullable" ? "NULLABLE_CHANGED" : "OPTIONAL_CHANGED",
             p,
             `${b[key] ? "May now" : "Can no longer"} be ${key === "nullable" ? "null" : "missing"}.`,
           );
@@ -357,8 +430,8 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     removed: (r) => report("breaking", "ROLE_REMOVED", "/roles", `"${r}" is gone.`),
   });
   each("/types", before.types, after.types, {
-    added: (_, p) => report("info", "TYPE_ADDED", p, "New."),
-    removed: (_, p) => report("info", "TYPE_REMOVED", p, "No longer used."),
+    added: (_, p) => report("info", "ENUM_ADDED", p, "New."),
+    removed: (_, p) => report("info", "ENUM_REMOVED", p, "No longer used."),
     both: (a, b, p) => {
       list(at(p, "values"), a.values, b.values, {
         added: (v) => report("info", "VALUE_ADDED", p, `"${v}" is new. Clients must handle it.`),

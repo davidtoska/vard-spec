@@ -65,9 +65,7 @@ const CasePhoto = entity("CasePhoto", {
   visibility: {
     row: allow.any(
       allow.where(
-        e.exists("row.case", "c", (c) =>
-          e.or(e.eq(c.owner_id!, "actor.id"), e.eq(c.public!, true)),
-        ),
+        e.exists("row.case", "c", (c) => e.or(e.eq(c.owner_id, "actor.id"), e.eq(c.public, true))),
       ),
       caseworker,
     ),
@@ -75,7 +73,7 @@ const CasePhoto = entity("CasePhoto", {
     fields: {
       image: allow.any(
         caseworker,
-        allow.where(e.exists("row.case", "c", (c) => e.eq(c.owner_id!, "actor.id"))),
+        allow.where(e.exists("row.case", "c", (c) => e.eq(c.owner_id, "actor.id"))),
       ),
     },
   },

@@ -142,7 +142,7 @@ function compareFiles(args: string[]): number {
     return valid(parse(text, name), name);
   });
   const changes = diff(before!, after!);
-  if (values.json) console.log(JSON.stringify(changes, null, 2));
+  if (values.json) console.log(JSON.stringify({ changes }, null, 2));
   else printChanges(changes);
   return changes.some((c) => failOn.includes(c.level)) ? 1 : 0;
 }

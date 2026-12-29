@@ -1,0 +1,324 @@
+// builders.d.ts
+import type { Condition } from "./conditions.ts";
+import type { Field } from "./fields.ts";
+import type { PolicyInput } from "./policy.ts";
+export type Fields = Record<string, Field>;
+export type SystemField = "id" | "created_at" | "updated_at" | "version" | "created_by_id";
+type FieldName<F> = (keyof F & string) | SystemField;
+export interface Named<Kind extends string> {
+    readonly __kind: Kind;
+    readonly name: string;
+}
+interface Definition<Kind extends string, Def> extends Named<Kind> {
+    readonly def: Def;
+}
+export interface EntityInput<F extends Fields = Fields> {
+    description?: string;
+    track_creator?: boolean;
+    fields: F;
+    relations?: Record<string, HasMany>;
+    indexes?: {
+        fields: FieldName<F>[];
+        unique?: boolean;
+    }[];
+    invariants?: Record<string, Condition>;
+    visibility: {
+        row: PolicyInput;
+        open?: Exclude<FieldName<F>, "id">[];
+        fields?: {
+            [K in Exclude<FieldName<F>, "id">]?: PolicyInput;
+        };
+    };
+}
+export interface EntityRef<F extends Fields = any> extends Named<"entity"> {
+    readonly fields: F;
+    readonly def: EntityInput<any>;
+}
+export interface HasMany {
+    target: EntityRef | string;
+    foreign_key: string;
+}
+export declare function entity<F extends Fields>(name: string, def: EntityInput<F>): EntityRef<F>;
+export declare const hasMany: (target: EntityRef | string, foreign_key: string) => HasMany;
+export type EnumRef = Definition<"enum", {
+    values: string[];
+    description?: string;
+}>;
+export declare function enumType(name: string, values: string[], options?: {
+    description?: string;
+}): EnumRef;
+export interface ChoiceSetInput {
+    description?: string;
+    clients?: string[];
+    managed_by_roles: string[];
+}
+export type ChoiceSetRef = Definition<"choice_set", ChoiceSetInput>;
+export declare const choiceSet: (name: string, def: ChoiceSetInput) => ChoiceSetRef;
+export interface IncludeInput {
+    fields: string[];
+    where?: Condition | Condition[];
+    include?: Record<string, IncludeInput>;
+    sort_by?: {
+        field: string;
+        dir: "asc" | "desc";
+    }[];
+    limit?: number;
+}
+export interface ViewInput<F extends Fields = Fields> {
+    description?: string;
+    from: EntityRef<F> | string;
+    clients?: string[];
+    params?: Fields;
+    where?: Condition | Condition[];
+    fields: FieldName<F>[];
+    include?: Record<string, IncludeInput>;
+    sort_by?: FieldName<F>[];
+    count?: boolean;
+    default_limit?: number;
+    max_limit?: number;
+}
+export type ViewRef = Definition<"view", ViewInput<any>>;
+export declare const view: <F extends Fields = Fields>(name: string, def: ViewInput<F>) => ViewRef;
+export interface Write {
+    readonly entity: string;
+    readonly create?: string[];
+    readonly update?: string[];
+    readonly delete?: true;
+}
+type Writable<F> = Exclude<keyof F & string, SystemField>;
+export declare const write: {
+    create: <F extends Fields>(entity: EntityRef<F> | string, ...create: Writable<F>[]) => Write;
+    update: <F extends Fields>(entity: EntityRef<F> | string, ...update: Writable<F>[]) => Write;
+    delete: (entity: EntityRef | string) => Write;
+};
+export interface CommandInput {
+    description?: string;
+    access: PolicyInput;
+    clients?: string[];
+    idempotency?: "none" | "optional" | "required";
+    input?: Fields;
+    output?: Fields;
+    errors?: Record<string, number>;
+    target?: {
+        entity: EntityRef | string;
+        by: string;
+        field?: string;
+        check_version?: boolean;
+        allow_hidden?: boolean;
+    };
+    reads?: (EntityRef | string)[];
+    writes?: Write[];
+    emits?: (EventRef | string)[];
+    uses_ports?: (PortRef | string)[];
+}
+export type CommandRef = Definition<"command", CommandInput>;
+export declare const command: (name: string, def: CommandInput) => CommandRef;
+export type EventRef = Definition<"event", {
+    description?: string;
+    payload: Fields;
+}>;
+export declare const event: (name: string, def: EventRef["def"]) => EventRef;
+export interface PortInput {
+    description?: string;
+    methods: Record<string, {
+        description?: string;
+        input: Fields;
+        output: Fields;
+    }>;
+}
+export type PortRef = Definition<"port", PortInput>;
+export declare const port: (name: string, def: PortInput) => PortRef;
+export interface ClientInput {
+    label: string;
+    auth: "session" | "bearer" | "api_key" | "none";
+    actor_kind: "user" | "service" | "agent" | "anonymous";
+    default_exposed?: boolean;
+}
+export interface ServiceInput {
+    service: {
+        id: string;
+        name: string;
+        version: string;
+        description?: string;
+    };
+    clients: Record<string, ClientInput>;
+    roles: string[];
+    types?: EnumRef[];
+    choice_sets?: ChoiceSetRef[];
+    entities: EntityRef[];
+    views: ViewRef[];
+    commands: CommandRef[];
+    events?: EventRef[];
+    ports?: PortRef[];
+    extensions?: Record<string, unknown>;
+}
+export declare const defineService: (def: ServiceInput) => ServiceInput;
+export {};
+
+// compile.d.ts
+import type { VardDocument } from "vard-format";
+import { type ServiceInput } from "./builders.ts";
+export declare function compile(service: ServiceInput): VardDocument;
+
+// conditions.d.ts
+export type Literal = string | number | boolean;
+export type Operand = {
+    var: string;
+} | {
+    lit: Literal | Literal[];
+};
+export type Condition = {
+    lit: boolean;
+} | {
+    op: "and" | "or";
+    args: Condition[];
+} | {
+    op: "not";
+    arg: Condition;
+} | {
+    op: "is_null";
+    arg: Operand;
+} | {
+    op: CompareOp;
+    left: Operand;
+    right: Operand;
+} | {
+    op: "exists";
+    root: string;
+    relation: string;
+    alias: string;
+    where: Condition;
+};
+export type CompareOp = "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "in" | "contains" | "starts_with";
+export type RelatedRow = Record<string, any>;
+export type OperandInput = Operand | Literal | Literal[];
+declare const isNull: (value: OperandInput) => Condition;
+declare const not: (arg: Condition) => Condition;
+export declare const e: {
+    lit: (lit: Literal | Literal[]) => Operand;
+    var: (path: string) => Operand;
+    always: () => Condition;
+    eq: (left: OperandInput, right: OperandInput) => Condition;
+    neq: (left: OperandInput, right: OperandInput) => Condition;
+    lt: (left: OperandInput, right: OperandInput) => Condition;
+    lte: (left: OperandInput, right: OperandInput) => Condition;
+    gt: (left: OperandInput, right: OperandInput) => Condition;
+    gte: (left: OperandInput, right: OperandInput) => Condition;
+    in: (left: OperandInput, right: OperandInput) => Condition;
+    contains: (left: OperandInput, right: OperandInput) => Condition;
+    startsWith: (left: OperandInput, right: OperandInput) => Condition;
+    and: (...args: Condition[]) => Condition;
+    or: (...args: Condition[]) => Condition;
+    not: typeof not;
+    isNull: typeof isNull;
+    notNull: (value: OperandInput) => Condition;
+    given: (param: string, condition: Condition) => Condition;
+    exists(path: string, alias: string, where: (row: RelatedRow) => Condition): Condition;
+};
+export {};
+
+// diff.d.ts
+import { type VardDocument } from "vard-format";
+export declare const CHANGE_CODES: readonly ["ACCESS_NARROWED", "ACCESS_WIDENED", "CHANGED", "CHOICE_SET_ADDED", "CHOICE_SET_REMOVED", "CLIENT_ADDED", "CLIENT_REMOVED", "COMMAND_ADDED", "COMMAND_REMOVED", "COUNT_CHANGED", "CREATOR_CHANGED", "DEFAULT_CHANGED", "EMIT_ADDED", "EMIT_REMOVED", "ENTITY_ADDED", "ENTITY_REMOVED", "ENUM_ADDED", "ENUM_REMOVED", "ERROR_ADDED", "ERROR_CHANGED", "ERROR_REMOVED", "EVENT_ADDED", "EVENT_REMOVED", "FIELD_ADDED", "FIELD_OPENED", "FIELD_REMOVED", "FILE_RULES_CHANGED", "FILTER_CHANGED", "IDEMPOTENCY_CHANGED", "INDEX_ADDED", "INDEX_REMOVED", "INPUT_ADDED", "INPUT_REMOVED", "INVARIANT_ADDED", "INVARIANT_CHANGED", "INVARIANT_REMOVED", "LIMITS_CHANGED", "NULLABLE_CHANGED", "ON_DELETE_CHANGED", "OPTIONAL_CHANGED", "ORDER_CHANGED", "OUTPUT_ADDED", "OUTPUT_REMOVED", "PAGE_CHANGED", "PORT_ADDED", "PORT_REMOVED", "PORT_UNUSED", "PORT_USED", "PUBLIC_ACCESS", "READ_ADDED", "READ_REMOVED", "RELATION_ADDED", "RELATION_REMOVED", "ROLE_ADDED", "ROLE_REMOVED", "SORT_ADDED", "SORT_REMOVED", "TARGET_CHANGED", "TEXT_CHANGED", "TYPE_CHANGED", "UNIQUE_CHANGED", "VALUE_ADDED", "VALUE_REMOVED", "VERSION_CHECK_CHANGED", "VIEW_ADDED", "VIEW_REMOVED", "WRITE_ADDED", "WRITE_REMOVED"];
+export type Level = "review" | "breaking" | "data" | "info";
+export type ChangeCode = (typeof CHANGE_CODES)[number];
+export interface Change {
+    level: Level;
+    code: ChangeCode;
+    path: string;
+    message: string;
+}
+export declare function diff(before: VardDocument, after: VardDocument): Change[];
+
+// fields.d.ts
+import type { EntityRef, Named } from "./builders.ts";
+export type OnDelete = "restrict" | "cascade" | "set_null";
+export type FieldKind = "text" | "number" | "decimal" | "ref" | "other";
+type Limit<K> = K extends "decimal" ? string : number;
+export declare class Field<K extends FieldKind = FieldKind> {
+    #private;
+    readonly __kind = "field";
+    readonly __field?: K;
+    nullable(): Field<K>;
+    optional(): Field<K>;
+    array(): Field<K>;
+    unique(): Field<K>;
+    default(value: string | number | boolean): Field<K>;
+    describe(description: string): Field<K>;
+    length(this: Field<"text">, min: number, max?: number): Field<"text">;
+    maxLength(this: Field<"text">, max: number): Field<"text">;
+    pattern(this: Field<"text">, pattern: string): Field<"text">;
+    min<N extends "number" | "decimal">(this: Field<N>, value: Limit<N>): Field<N>;
+    max<N extends "number" | "decimal">(this: Field<N>, value: Limit<N>): Field<N>;
+    onDelete(this: Field<"ref">, action: OnDelete): Field<"ref">;
+}
+export declare const f: {
+    uuid: () => Field<"other">;
+    string: () => Field<"text">;
+    email: () => Field<"text">;
+    int: () => Field<"number">;
+    float: () => Field<"number">;
+    decimal: (scale: number) => Field<"decimal">;
+    bool: () => Field<"other">;
+    date: () => Field<"other">;
+    timestamp: () => Field<"other">;
+    json: () => Field<"other">;
+    file: (file: {
+        accept: string[];
+        max_bytes: number;
+    }) => Field<"other">;
+    enum: (type: Named<"enum"> | string) => Field<"other">;
+    ref: (entity: EntityRef | string) => Field<"ref">;
+    choice: (set: Named<"choice_set"> | string) => Field<"other">;
+};
+export {};
+
+// index.d.ts
+export { type ChoiceSetInput, type ChoiceSetRef, type ClientInput, type CommandInput, type CommandRef, choiceSet, command, defineService, type EntityInput, type EntityRef, type EnumRef, type EventRef, entity, enumType, event, type Fields, hasMany, type IncludeInput, type PortInput, type PortRef, port, type ServiceInput, type ViewInput, type ViewRef, view, type Write, write, } from "./builders.ts";
+export { compile } from "./compile.ts";
+export { type Condition, e, type Operand, type OperandInput, type RelatedRow, } from "./conditions.ts";
+export { type Change, type ChangeCode, diff, type Level } from "./diff.ts";
+export { type Field, type FieldKind, f, type OnDelete } from "./fields.ts";
+export { type AllowRule, allow, type ForbidRule, forbid, type PolicyInput, type Rule, } from "./policy.ts";
+
+// policy.d.ts
+import { type Condition } from "./conditions.ts";
+export interface Policy {
+    permit: Condition[];
+    forbid: Condition[];
+}
+type ToCondition = (subject: string) => Condition;
+export interface Rule<Effect extends "allow" | "forbid" = "allow" | "forbid"> {
+    readonly __rule: Effect;
+    readonly condition: ToCondition;
+    readonly parts?: Rule[];
+}
+export type AllowRule = Rule<"allow">;
+export type ForbidRule = Rule<"forbid">;
+export type PolicyInput = Rule | {
+    permit?: AllowRule | AllowRule[];
+    forbid?: ForbidRule | ForbidRule[];
+};
+type ActorKind = "user" | "service" | "agent" | "anonymous";
+export declare const allow: {
+    role: (...roles: string[]) => Rule<"allow">;
+    actorKind: (...kinds: ActorKind[]) => Rule<"allow">;
+    self: () => Rule<"allow">;
+    owner: (field?: string) => Rule<"allow">;
+    where: (condition: Condition) => Rule<"allow">;
+    any: (...rules: Rule[]) => Rule<"allow">;
+    all: (...rules: Rule[]) => Rule<"allow">;
+    public: () => AllowRule;
+    authenticated: () => AllowRule;
+};
+export declare const forbid: {
+    role: (...roles: string[]) => Rule<"forbid">;
+    actorKind: (...kinds: ActorKind[]) => Rule<"forbid">;
+    self: () => Rule<"forbid">;
+    owner: (field?: string) => Rule<"forbid">;
+    where: (condition: Condition) => Rule<"forbid">;
+    any: (...rules: Rule[]) => Rule<"forbid">;
+    all: (...rules: Rule[]) => Rule<"forbid">;
+};
+export declare function toPolicy(input: PolicyInput, subject: "row" | "target", where: string): Policy;
+export {};

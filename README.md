@@ -4,7 +4,7 @@ Write a backend as a short TypeScript file: its data, who may read it, and what 
 
 The format itself lives in [vard-format](https://github.com/davidtoska/vard-format). This package is only a pleasant way to write it, so it can get new shortcuts without the format changing.
 
-> **Status: 0.1.0, a draft.** There is no generator for vard/1 yet, so a document cannot be run as a server. Neither package is on npm.
+> **Status: 0.1.0, not published on npm.** The language is meant to stay as it is, but is not frozen before the format is. See [stability](docs/stability.md). There is no generator for vard/1 yet, so a document cannot be run as a server.
 
 ## Example
 
@@ -42,7 +42,7 @@ export default defineService({
 });
 ```
 
-Employees see their own salary, but this command can only change the phone number. A larger example is in [`examples/tasks`](examples/tasks/service.vard.ts), and the whole language is in the [guide](docs/guide.md).
+Employees see their own salary, but this command can only change the phone number. A larger example is in [`examples/tasks`](examples/tasks/service.vard.ts), and the whole language is in the [guide](docs/guide.md). [Why it is like this](docs/decisions.md) has the reasons.
 
 ## Commands
 
@@ -50,7 +50,7 @@ Employees see their own salary, but this command can only change the phone numbe
 |---|---|
 | `vard build service.vard.ts` | Writes `vard.json`. With `--check` it only fails if the file is not up to date |
 | `vard check vard.json` | Checks a document against the standard |
-| `vard diff --base main` | Shows what your change means, compared with a git branch |
+| `vard diff --base main` | Shows what your change means, compared with a git branch. See [all the codes](docs/diff.md) |
 
 Inside a project that has the package, run them with `npx vard` or `pnpm vard`. Without installing, the package must be named, because it is called something else than the command: `npx -p vard-spec vard build`. That will work once the package is on npm.
 
@@ -70,9 +70,9 @@ pnpm install
 pnpm check
 ```
 
-`pnpm check` builds, checks types and style, runs the tests and checks that the example is up to date. The tests write the two apps from the conformance tests of vard-format in this language, and expect exactly the same documents.
+`pnpm check` builds, checks types and style, runs the tests, and checks that the example and the list of everything public, `api.txt`, are up to date. The tests write the two apps from the conformance tests of vard-format in this language, and expect exactly the same documents.
 
-What comes next is in the [roadmap](docs/roadmap.md).
+New ideas are tried elsewhere first, see the [roadmap](docs/roadmap.md).
 
 ## License
 

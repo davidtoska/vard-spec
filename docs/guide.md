@@ -75,7 +75,7 @@ A `forbid` that meets a value that is `null` forbids. `vard build` warns about i
 ```ts
 e.eq("row.status", "open");
 e.and(e.gte("row.due_on", "2026-01-01"), e.notNull("row.owner_id"));
-e.exists("row.project", "p", (p) => e.eq(p.owner_id!, "actor.id"));
+e.exists("row.project", "p", (p) => e.eq(p.owner_id, "actor.id"));
 ```
 
 The operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `in`, `contains`, `startsWith`, `isNull`, `notNull`, `and`, `or`, `not` and `exists`.

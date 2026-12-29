@@ -46,7 +46,10 @@ test("build, check and diff work together", () => {
   assert.match(found.out, /A person should approve this \(1\)[\s\S]*Can now change "salary"/);
   assert.equal(vard("diff", "--base", "HEAD", "--fail-on", "breaking").code, 0);
   assert.equal(vard("diff", "--base", "HEAD", "--fail-on", "review,breaking").code, 1);
-  assert.equal(JSON.parse(vard("diff", "--base", "HEAD", "--json").out)[0].code, "WRITE_ADDED");
+  assert.equal(
+    JSON.parse(vard("diff", "--base", "HEAD", "--json").out).changes[0].code,
+    "WRITE_ADDED",
+  );
   assert.equal(vard("build", staff, "--check").code, 1, "the file was changed by hand");
 });
 

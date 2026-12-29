@@ -62,7 +62,7 @@ const Employee = entity("Employee", {
         hr,
         allow.owner("user_id"),
         allow.where(
-          e.exists("row.department.employees", "peer", (peer) => e.eq(peer.user_id!, "actor.id")),
+          e.exists("row.department.employees", "peer", (peer) => e.eq(peer.user_id, "actor.id")),
         ),
       ],
       forbid: forbid.where(
@@ -79,7 +79,7 @@ const Employee = entity("Employee", {
       phone: allow.any(
         hr,
         allow.owner("user_id"),
-        allow.where(e.exists("row.department", "dept", (d) => e.eq(d.manager_id!, "actor.id"))),
+        allow.where(e.exists("row.department", "dept", (d) => e.eq(d.manager_id, "actor.id"))),
       ),
     },
   },
@@ -146,7 +146,7 @@ const views = [
     description: "The exists filter only sees what the caller may read.",
     from: Department,
     params: { min_salary: f.decimal(2) },
-    where: e.exists("row.employees", "e", (row) => e.gte(row.salary!, "param.min_salary")),
+    where: e.exists("row.employees", "e", (row) => e.gte(row.salary, "param.min_salary")),
     fields: ["name"],
     sort_by: ["name"],
   }),

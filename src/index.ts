@@ -28,7 +28,20 @@ export {
   write,
 } from "./builders.ts";
 export { compile } from "./compile.ts";
-export { type Condition, e, type Operand, type OperandInput } from "./conditions.ts";
-export { type Change, diff, type Level } from "./diff.ts";
-export { Field, type FieldKind, f, type OnDelete } from "./fields.ts";
-export { type AllowRule, allow, type ForbidRule, forbid, type PolicyInput } from "./policy.ts";
+export {
+  type Condition,
+  e,
+  type Operand,
+  type OperandInput,
+  type RelatedRow,
+} from "./conditions.ts";
+export { type Change, type ChangeCode, diff, type Level } from "./diff.ts";
+export { type Field, type FieldKind, f, type OnDelete } from "./fields.ts";
+export {
+  type AllowRule,
+  allow,
+  type ForbidRule,
+  forbid,
+  type PolicyInput,
+  type Rule,
+} from "./policy.ts";

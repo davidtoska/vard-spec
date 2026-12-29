@@ -1,22 +1,23 @@
 # Roadmap
 
-## Order
+This repository is kept [stable](stability.md). It gets fixes, better messages and support for newer versions of vard-format. Before 1.0.0 it needs a frozen format and a real application.
 
-1. **A generator for vard/1** that passes the [HTTP tests](https://github.com/davidtoska/vard-format/tree/main/conformance) on a database.
-2. **A real application** built on it.
-3. **vard-format 1.0.0**, which freezes the format. Then this package can be published and depend on a version instead of a commit.
+Everything else is tried in a repository for experiments first:
 
-The generator and the studio get repositories of their own.
+| Idea | Could end up in |
+|---|---|
+| A generator for vard/1 that passes the [HTTP tests](https://github.com/davidtoska/vard-format/tree/main/conformance) on a database | a repository of its own |
+| Access matrix: which roles can read and change each field, and through which command. A person approves it once, and then only the differences | here |
+| Common rules for which changes need a review, so that all tools agree | vard-format 1.1 |
+| `vard init`, to start a project | here or with the generator |
+| A studio to look at a spec in the browser | a repository of its own |
 
-## Ideas for this package
-
-- **Access matrix:** a table of which roles can read and change each field, and through which command. A person approves it once, and then only the differences.
-- **Rules for `vard diff` in the standard**, so that every tool asks for a review of the same changes. Could come in format 1.1.
-- **`vard init`**, when there is a generator to start a project with.
-
-## Ideas for the generator
+## Notes for the generator
 
 - Handlers in folders by group: `src/handlers/task/create.ts` for `task.create`.
 - Tool names for AI as `task_create`, since some do not accept a dot.
 - Log why a row was reported as not found. The caller must not know, but the developer needs to.
 - Leave a filter out of the SQL when its param is missing, so that indexes are used.
+- Test on both SQLite and PostgreSQL. Parameters in the wrong order only show up with SQLite's `?`.
+- Check access before the version, or the answer reveals that a hidden row exists.
+- Compile the generated code with `strict`.

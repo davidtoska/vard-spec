@@ -5,7 +5,7 @@ export type OnDelete = "restrict" | "cascade" | "set_null";
 export type FieldKind = "text" | "number" | "decimal" | "ref" | "other";
 type Limit<K> = K extends "decimal" ? string : number;
 
-/** What the field becomes in vard.json. `target` is the entity of f.ref(). */
+/** What the field becomes in vard.json. `target` is the entity of f.ref(). @internal */
 export interface FieldData {
   type: string;
   target?: string;
@@ -16,8 +16,10 @@ export interface FieldData {
 export class Field<K extends FieldKind = FieldKind> {
   readonly __kind = "field";
   declare readonly __field?: K;
+  /** @internal */
   readonly data: FieldData;
 
+  /** @internal */
   constructor(data: FieldData) {
     this.data = data;
   }

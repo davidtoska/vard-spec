@@ -11,6 +11,9 @@ export type Condition =
 export type CompareOp =
   "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "in" | "contains" | "starts_with";
 
+/** The fields of a related row, as variables: `peer.user_id`. Names are checked by vard build. */
+export type RelatedRow = Record<string, any>;
+
 /** A text such as "row.status" is a variable. Every other value is itself. */
 export type OperandInput = Operand | Literal | Literal[];
 
@@ -24,8 +27,13 @@ function operand(value: OperandInput): Operand {
   return typeof value === "string" && VARIABLE.test(value) ? { var: value } : { lit: value };
 }
 
-const compare = (op: CompareOp) => (left: OperandInput, right: OperandInput) =>
-  ({ op, left: operand(left), right: operand(right) }) satisfies Condition;
+const compare =
+  (op: CompareOp) =>
+  (left: OperandInput, right: OperandInput): Condition => ({
+    op,
+    left: operand(left),
+    right: operand(right),
+  });
 
 const all = (op: "and" | "or", args: Condition[]): Condition => {
   if (args.length === 0) throw new Error(`e.${op}() needs at least one condition.`);
@@ -60,18 +68,14 @@ export const e = {
    * True when at least one related row fits.
    * e.exists("row.department.employees", "peer", (peer) => e.eq(peer.user_id, "actor.id"))
    */
-  exists(
-    path: string,
-    alias: string,
-    where: (row: Record<string, { var: string }>) => Condition,
-  ): Condition {
+  exists(path: string, alias: string, where: (row: RelatedRow) => Condition): Condition {
     const dot = path.indexOf(".");
     if (dot < 1) {
       throw new Error(
         `e.exists("${path}") must start with row, target or an alias: "row.${path}".`,
       );
     }
-    const row = new Proxy<Record<string, { var: string }>>(
+    const row = new Proxy<RelatedRow>(
       {},
       { get: (_, field) => ({ var: `${alias}.${String(field)}` }) },
     );

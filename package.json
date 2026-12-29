@@ -18,8 +18,9 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "test": "node --test \"test/*.test.ts\"",
+    "api": "node scripts/api.ts",
     "example": "node dist/cli.js build examples/tasks/service.vard.ts --out examples/tasks/vard.json",
-    "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm example --check"
+    "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm api --check && pnpm example --check && pnpm test"
   },
   "dependencies": {
     "vard-format": "github:davidtoska/vard-format#143c84cd3301e15ca360b82b398796cc67d1641d"

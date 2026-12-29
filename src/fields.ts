@@ -1,0 +1,102 @@
+import type { EntityRef, Named } from "./builders.ts";
+import { refName } from "./refs.ts";
+
+export type OnDelete = "restrict" | "cascade" | "set_null";
+export type FieldKind = "text" | "number" | "decimal" | "ref" | "other";
+type Limit<K> = K extends "decimal" ? string : number;
+
+/** What the field becomes in vard.json. `target` is the entity of f.ref(). */
+export interface FieldData {
+  type: string;
+  target?: string;
+  [key: string]: unknown;
+}
+
+/** A field. Every method returns a new one, so a field can be shared and adjusted. */
+export class Field<K extends FieldKind = FieldKind> {
+  readonly __kind = "field";
+  declare readonly __field?: K;
+  readonly data: FieldData;
+
+  constructor(data: FieldData) {
+    this.data = data;
+  }
+
+  #with(patch: Record<string, unknown>): Field<K> {
+    return new Field<K>({ ...this.data, ...patch });
+  }
+  #limit(patch: Record<string, unknown>): Field<K> {
+    return this.#with({ constraints: { ...(this.data.constraints as object), ...patch } });
+  }
+
+  /** The value may be null. */
+  nullable(): Field<K> {
+    return this.#with({ nullable: true });
+  }
+  /** The key may be left out. Only for params, inputs, outputs and payloads. */
+  optional(): Field<K> {
+    return this.#with({ optional: true });
+  }
+  /** A list of values. Only for params, inputs, outputs and payloads. */
+  array(): Field<K> {
+    return this.#with({ array: true });
+  }
+  /** No two rows have the same value. Only for entity fields. */
+  unique(): Field<K> {
+    return this.#with({ unique: true });
+  }
+  default(value: string | number | boolean): Field<K> {
+    return this.#with({ default: value });
+  }
+  /** Text for people. API clients may see it. */
+  describe(description: string): Field<K> {
+    return this.#with({ description });
+  }
+  length(this: Field<"text">, min: number, max?: number): Field<"text"> {
+    return this.#limit(max === undefined ? { min_len: min } : { min_len: min, max_len: max });
+  }
+  maxLength(this: Field<"text">, max: number): Field<"text"> {
+    return this.#limit({ max_len: max });
+  }
+  /** An I-Regexp (RFC 9485) that the whole value must match. */
+  pattern(this: Field<"text">, pattern: string): Field<"text"> {
+    return this.#limit({ pattern });
+  }
+  min<N extends "number" | "decimal">(this: Field<N>, value: Limit<N>): Field<N> {
+    return this.#limit({ min: value });
+  }
+  max<N extends "number" | "decimal">(this: Field<N>, value: Limit<N>): Field<N> {
+    return this.#limit({ max: value });
+  }
+  /** What happens to this row when the row it refers to is deleted. Default "restrict". */
+  onDelete(this: Field<"ref">, action: OnDelete): Field<"ref"> {
+    return this.#with({ on_delete: action });
+  }
+}
+
+const text = (type: string) => new Field<"text">({ type });
+const other = (type: string) => new Field<"other">({ type });
+
+export const f = {
+  uuid: () => other("uuid"),
+  string: () => text("string"),
+  email: () => text("email"),
+  int: () => new Field<"number">({ type: "int" }),
+  float: () => new Field<"number">({ type: "float" }),
+  /** An exact number with a fixed number of decimals. Its values are texts: "12.50". */
+  decimal: (scale: number) => new Field<"decimal">({ type: "decimal", scale }),
+  bool: () => other("bool"),
+  /** A day without time or time zone. */
+  date: () => other("date"),
+  timestamp: () => other("timestamp"),
+  json: () => other("json"),
+  file: (file: { accept: string[]; max_bytes: number }) =>
+    new Field<"other">({ type: "file", file }),
+  enum: (type: Named<"enum"> | string) => other(refName(type, "f.enum()")),
+  /** The id of a row. On an entity the field name must end in _id, and gives a relation. */
+  ref: (entity: EntityRef | string) =>
+    new Field<"ref">({ type: "uuid", target: refName(entity, "f.ref()") }),
+  /** The id of an option in a choice set. */
+  choice: (set: Named<"choice_set"> | string) =>
+    new Field<"other">({ type: "uuid", choice_set: refName(set, "f.choice()") }),
+};

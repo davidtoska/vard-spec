@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Condition, e } from "../src/conditions.ts";
+import type { Policy } from "../src/policy.ts";
+import { comparePolicies } from "../src/policy-diff.ts";
+
+const policy = (permit: Condition[], forbid: Condition[] = []): Policy => ({ permit, forbid });
+const hr = e.eq("actor.role", "hr");
+const owner = e.eq("row.owner_id", "actor.id");
+const signedIn = e.notNull("actor.id");
+
+test("the usual changes", () => {
+  const cases: [Policy, Policy, string][] = [
+    [policy([hr, owner]), policy([owner, hr]), "same"],
+    [policy([e.or(hr, owner)]), policy([hr, owner]), "same"],
+    [policy([hr]), policy([hr, owner]), "wider"],
+    [policy([hr, owner]), policy([hr]), "narrower"],
+    [policy([signedIn]), policy([owner]), "narrower"],
+    [policy([owner]), policy([signedIn]), "wider"],
+    [policy([hr]), policy([e.always()]), "public"],
+    [policy([hr], [owner]), policy([hr]), "wider"],
+    [policy([hr]), policy([hr], [owner]), "narrower"],
+    [policy([hr]), policy([e.in("actor.role", ["hr", "boss"])]), "wider"],
+    [policy([e.in("actor.role", ["hr", "boss"])]), policy([hr]), "narrower"],
+  ];
+  for (const [before, after, expected] of cases) {
+    assert.equal(comparePolicies(before, after), expected, JSON.stringify([before, after]));
+  }
+});
+
+// Every caller and row that the small conditions below can tell apart.
+type World = Record<string, string | null>;
+const WORLDS: World[] = [];
+for (const [id, role] of [
+  [null, null],
+  ["u1", null],
+  ["u1", "hr"],
+  ["u1", "boss"],
+  ["u1", "temp"],
+]) {
+  for (const owner_id of [null, "u1", "u2"]) {
+    for (const status of [null, "open", "closed"]) {
+      WORLDS.push({
+        "actor.id": id!,
+        "actor.role": role!,
+        "row.owner_id": owner_id,
+        "row.status": status,
+      });
+    }
+  }
+}
+
+/** Chapter 2 of the standard. null is unknown. */
+function evaluate(c: any, world: World): boolean | null {
+  if ("lit" in c) return c.lit;
+  const value = (x: any) => ("var" in x ? world[x.var]! : x.lit);
+  if (c.op === "not") {
+    const inner = evaluate(c.arg, world);
+    return inner === null ? null : !inner;
+  }
+  if (c.op === "is_null") return value(c.arg) === null;
+  if (c.op === "and" || c.op === "or") {
+    const parts = c.args.map((a: any) => evaluate(a, world));
+    const decides = c.op === "or";
+    if (parts.includes(decides)) return decides;
+    return parts.includes(null) ? null : !decides;
+  }
+  const [left, right] = [value(c.left), value(c.right)];
+  if (left === null || right === null) return null;
+  if (c.op === "in") return right.includes(left);
+  return (left === right) === (c.op === "eq");
+}
+const passes = (p: Policy, world: World) =>
+  p.permit.some((c) => evaluate(c, world) === true) &&
+  p.forbid.every((c) => evaluate(c, world) === false);
+
+test("a policy that lets more through is never called the same or narrower", () => {
+  let seed = 1;
+  const random = (n: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % n;
+  };
+  const LEAVES: Condition[] = [
+    hr,
+    owner,
+    signedIn,
+    e.always(),
+    { lit: false },
+    e.in("actor.role", ["hr", "boss"]),
+    e.in("actor.role", []),
+    e.neq("actor.role", "hr"),
+    e.eq("row.status", "open"),
+    e.in("row.status", ["open", "closed"]),
+    e.neq("row.status", "open"),
+    e.isNull("row.owner_id"),
+    e.isNull("actor.role"),
+    e.neq("row.owner_id", "actor.id"),
+  ];
+  const condition = (depth: number): Condition => {
+    const kind = depth === 0 ? 9 : random(10);
+    if (kind > 4) return LEAVES[random(LEAVES.length)]!;
+    if (kind === 0) return e.not(condition(depth - 1));
+    const args = [condition(depth - 1), condition(depth - 1)];
+    return kind < 3 ? e.and(...args) : e.or(...args);
+  };
+  const some = (max: number) => Array.from({ length: random(max + 1) }, () => condition(2));
+  const seen: Record<string, number> = {};
+  for (let i = 0; i < 40_000; i++) {
+    const before = policy(some(2), some(1));
+    // Often a small change, so that all the outcomes come up.
+    const after = random(2)
+      ? policy([...before.permit, ...some(1)], before.forbid)
+      : policy(some(2), some(1));
+    const [a, b] = random(2) ? [before, after] : [after, before];
+    const result = comparePolicies(a, b);
+    seen[result] = (seen[result] ?? 0) + 1;
+    const gained = WORLDS.some((w) => passes(b, w) && !passes(a, w));
+    const lost = WORLDS.some((w) => passes(a, w) && !passes(b, w));
+    if (result === "same") assert.ok(!gained && !lost, JSON.stringify([a, b]));
+    if (result === "narrower") assert.ok(!gained, JSON.stringify([a, b]));
+  }
+  for (const outcome of ["same", "narrower", "wider", "public"]) assert.ok(seen[outcome]! > 500);
+});

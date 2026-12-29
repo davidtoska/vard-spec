@@ -1,0 +1,728 @@
+import { compareDecimals, type VardDocument } from "vard-format";
+import { comparePolicies, sameCondition } from "./policy-diff.ts";
+
+/**
+ * review: someone may see or do more than before, so a person should approve it.
+ * breaking: existing clients may stop working.
+ * data: rows that are already stored need attention.
+ * info: safe.
+ */
+export type Level = "review" | "breaking" | "data" | "info";
+export interface Change {
+  level: Level;
+  code: string;
+  /** JSON Pointer to the place in the new document, or in the old one if it is removed. */
+  path: string;
+  message: string;
+}
+
+type Obj = Record<string, any>;
+type Report = (level: Level, code: string, path: string, message: string) => void;
+
+const at = (path: string, key: string) =>
+  `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+const same = (a: unknown, b: unknown) => sameCondition(a ?? null, b ?? null);
+const show = (value: unknown) => (value === undefined ? "nothing" : JSON.stringify(value));
+
+/** Compares two valid documents. */
+export function diff(before: VardDocument, after: VardDocument): Change[] {
+  const changes: Change[] = [];
+  const report: Report = (level, code, path, message) =>
+    changes.push({ level, code, path, message });
+
+  /** Calls the right function for every key that is in only one of the maps, or in both. */
+  const each = (
+    path: string,
+    old: Obj = {},
+    now: Obj = {},
+    on: {
+      added?: (item: any, path: string, name: string) => void;
+      removed?: (item: any, path: string, name: string) => void;
+      both?: (old: any, now: any, path: string, name: string) => void;
+    },
+  ) => {
+    for (const name of new Set([...Object.keys(old), ...Object.keys(now)])) {
+      const p = at(path, name);
+      if (!Object.hasOwn(old, name)) on.added?.(now[name], p, name);
+      else if (!Object.hasOwn(now, name)) on.removed?.(old[name], p, name);
+      else on.both?.(old[name], now[name], p, name);
+    }
+  };
+  const list = (
+    path: string,
+    old: string[] = [],
+    now: string[] = [],
+    on: { added?: (item: string) => void; removed?: (item: string) => void },
+  ) => {
+    for (const item of now) if (!old.includes(item)) on.added?.(item);
+    for (const item of old) if (!now.includes(item)) on.removed?.(item);
+    if (path && old.join() !== now.join() && [...old].sort().join() === [...now].sort().join()) {
+      report("info", "ORDER_CHANGED", path, "The order is different.");
+    }
+  };
+  /** Keys nobody has described above. Better one question too many than an access rule unseen. */
+  const rest = (path: string, old: Obj, now: Obj, known: string[]) =>
+    each(path, omit(old, known), omit(now, known), {
+      added: (v, p) => report("review", "CHANGED", p, `Is now ${show(v)}.`),
+      removed: (v, p) => report("review", "CHANGED", p, `Was ${show(v)} and is removed.`),
+      both: (a, b, p, name) => {
+        if (same(a, b)) return;
+        const text = name === "description" || name === "label" || name === "name";
+        report(
+          text ? "info" : "review",
+          text ? "TEXT_CHANGED" : "CHANGED",
+          p,
+          `Was ${show(a)}, is now ${show(b)}.`,
+        );
+      },
+    });
+
+  const isPerson = (doc: VardDocument, client: string) =>
+    doc.clients[client]?.actor_kind === "user";
+
+  const policy = (path: string, old: any, now: any) => {
+    const result = comparePolicies(old, now);
+    const detail = `Was ${show(old)}, is now ${show(now)}.`;
+    if (result === "same") return;
+    if (result === "narrower")
+      report("info", "ACCESS_NARROWED", path, `Fewer get through. ${detail}`);
+    else if (result === "public")
+      report(
+        "review",
+        "PUBLIC_ACCESS",
+        path,
+        `Open to everyone, also without signing in. ${detail}`,
+      );
+    else report("review", "ACCESS_WIDENED", path, `More may get through. ${detail}`);
+  };
+  const clients = (path: string, old: string[], now: string[]) =>
+    list("", old, now, {
+      added: (c) =>
+        report(
+          "review",
+          "CLIENT_ADDED",
+          at(path, "clients"),
+          `"${c}" (${after.clients[c]?.actor_kind}) can now use this.`,
+        ),
+      removed: (c) =>
+        report("breaking", "CLIENT_REMOVED", at(path, "clients"), `"${c}" can no longer use this.`),
+    });
+
+  // ── Fields ────────────────────────────────────────────────────────────────────────────────────
+
+  const TYPE_KEYS = ["type", "scale", "array", "choice_set"];
+  const typeChanged = (old: Obj, now: Obj) => TYPE_KEYS.some((k) => !same(old[k], now[k]));
+  const typeMessage = (old: Obj, now: Obj) => {
+    const pick = (field: Obj) =>
+      TYPE_KEYS.filter((k) => field[k])
+        .map((k) => field[k])
+        .join(" ");
+    return `Was ${pick(old)}, is now ${pick(now)}.`;
+  };
+  const FIELD_KEYS = [
+    ...TYPE_KEYS,
+    "nullable",
+    "optional",
+    "default",
+    "constraints",
+    "file",
+    "description",
+  ];
+
+  /** Values sent by callers: params and inputs. */
+  const incoming = (path: string, old: Obj | undefined, now: Obj | undefined) =>
+    each(path, old, now, {
+      added: (field, p) => {
+        const free = field.optional || field.default !== undefined;
+        report(
+          free ? "info" : "breaking",
+          "INPUT_ADDED",
+          p,
+          free ? "New, and may be left out." : "New, and must be sent.",
+        );
+      },
+      removed: (_, p) =>
+        report("breaking", "INPUT_REMOVED", p, "Requests that send it are refused."),
+      both: (a, b, p) => {
+        const free = (x: Obj) => Boolean(x.optional || x.default !== undefined);
+        if (typeChanged(a, b)) report("breaking", "TYPE_CHANGED", p, typeMessage(a, b));
+        if (free(a) !== free(b)) {
+          report(
+            free(b) ? "info" : "breaking",
+            "OPTIONAL_CHANGED",
+            p,
+            free(b) ? "May now be left out." : "Must now be sent.",
+          );
+        }
+        if (Boolean(a.nullable) !== Boolean(b.nullable)) {
+          report(
+            b.nullable ? "info" : "breaking",
+            "NULLABLE_CHANGED",
+            p,
+            b.nullable ? "May now be null." : "Can no longer be null.",
+          );
+        }
+        if (!same(a.default, b.default))
+          report(
+            "info",
+            "DEFAULT_CHANGED",
+            p,
+            `Was ${show(a.default)}, is now ${show(b.default)}.`,
+          );
+        limits(p, a, b, "breaking");
+        file(p, a, b);
+        text(p, a, b);
+        rest(p, a, b, FIELD_KEYS);
+      },
+    });
+  /** Values sent to callers and receivers: outputs and payloads. */
+  const outgoing = (path: string, old: Obj | undefined, now: Obj | undefined) =>
+    each(path, old, now, {
+      added: (_, p) => report("info", "OUTPUT_ADDED", p, "New."),
+      removed: (_, p) => report("breaking", "OUTPUT_REMOVED", p, "Is no longer returned."),
+      both: (a, b, p) => {
+        if (typeChanged(a, b)) report("breaking", "TYPE_CHANGED", p, typeMessage(a, b));
+        for (const key of ["nullable", "optional"]) {
+          if (Boolean(a[key]) === Boolean(b[key])) continue;
+          report(
+            b[key] ? "breaking" : "info",
+            `${key.toUpperCase()}_CHANGED`,
+            p,
+            `${b[key] ? "May now" : "Can no longer"} be ${key === "nullable" ? "null" : "missing"}.`,
+          );
+        }
+        limits(p, a, b, "info");
+        text(p, a, b);
+        rest(p, a, b, FIELD_KEYS);
+      },
+    });
+  const limits = (path: string, old: Obj, now: Obj, whenStricter: Level) => {
+    const [a, b] = [old.constraints ?? {}, now.constraints ?? {}];
+    if (same(a, b)) return;
+    const stricter = Object.keys(b).some((key) => {
+      if (a[key] === undefined) return true;
+      if (key === "pattern") return a[key] !== b[key];
+      const order =
+        typeof b[key] === "string" ? compareDecimals(b[key], a[key]) : Math.sign(b[key] - a[key]);
+      return key.startsWith("min") ? order > 0 : order < 0;
+    });
+    report(
+      stricter ? whenStricter : "info",
+      "LIMITS_CHANGED",
+      at(path, "constraints"),
+      `Was ${show(old.constraints)}, is now ${show(now.constraints)}.`,
+    );
+  };
+  const file = (path: string, old: Obj, now: Obj) => {
+    if (same(old.file, now.file)) return;
+    report(
+      "review",
+      "FILE_RULES_CHANGED",
+      at(path, "file"),
+      `Was ${show(old.file)}, is now ${show(now.file)}.`,
+    );
+  };
+  const text = (path: string, old: Obj, now: Obj) => {
+    if (old.description !== now.description)
+      report("info", "TEXT_CHANGED", at(path, "description"), "The description is different.");
+  };
+
+  const stored = (path: string, old: Obj, now: Obj) =>
+    each(path, old, now, {
+      added: (field, p) => {
+        const free = field.nullable || field.default !== undefined;
+        report(
+          free ? "info" : "data",
+          "FIELD_ADDED",
+          p,
+          free ? "New." : "New, and existing rows need a value.",
+        );
+      },
+      removed: (_, p) =>
+        report(
+          "data",
+          "FIELD_REMOVED",
+          p,
+          "The stored values are lost. If it has a new name, move them first.",
+        ),
+      both: (a, b, p) => {
+        if (typeChanged(a, b)) {
+          report("data", "TYPE_CHANGED", p, typeMessage(a, b));
+          report(
+            "breaking",
+            "TYPE_CHANGED",
+            p,
+            `Views may return another type. ${typeMessage(a, b)}`,
+          );
+        }
+        if (Boolean(a.nullable) !== Boolean(b.nullable)) {
+          if (b.nullable) report("breaking", "NULLABLE_CHANGED", p, "Views may now return null.");
+          else report("data", "NULLABLE_CHANGED", p, "Existing rows with null need a value.");
+        }
+        if (Boolean(a.unique) !== Boolean(b.unique)) {
+          report(
+            b.unique ? "data" : "info",
+            "UNIQUE_CHANGED",
+            p,
+            b.unique ? "Existing rows must be different." : "Rows may now have the same value.",
+          );
+        }
+        if (!same(a.default, b.default))
+          report(
+            "info",
+            "DEFAULT_CHANGED",
+            p,
+            `Was ${show(a.default)}, is now ${show(b.default)}.`,
+          );
+        const [da, db] = [a.on_delete ?? "restrict", b.on_delete ?? "restrict"];
+        if (da !== db) {
+          report(
+            db === "restrict" ? "info" : "review",
+            "ON_DELETE_CHANGED",
+            at(p, "on_delete"),
+            `Was ${da}, is now ${db}.`,
+          );
+        }
+        limits(p, a, b, "data");
+        file(p, a, b);
+        text(p, a, b);
+        rest(p, a, b, [...FIELD_KEYS, "unique", "on_delete"]);
+      },
+    });
+
+  // ── Entities ──────────────────────────────────────────────────────────────────────────────────
+
+  const access = (entity: Obj, field: string) =>
+    entity.visibility.open?.includes(field)
+      ? "open"
+      : (entity.visibility.fields?.[field] ?? "hidden");
+  const visibility = (path: string, old: Obj, now: Obj) => {
+    policy(at(path, "row"), old.visibility.row, now.visibility.row);
+    const renamed = Object.keys(old.fields).some((name) => !Object.hasOwn(now.fields, name));
+    const names = (x: Obj) => [
+      ...(x.visibility.open ?? []),
+      ...Object.keys(x.visibility.fields ?? {}),
+    ];
+    for (const field of new Set([...names(old), ...names(now)])) {
+      const [a, b] = [access(old, field), access(now, field)];
+      const p = at(at(path, "fields"), field);
+      if (typeof a === "object" && typeof b === "object") policy(p, a, b);
+      else if (a !== b) {
+        const name = (x: unknown) => (typeof x === "object" ? "has a rule of its own" : `is ${x}`);
+        const wider = b === "open" || a === "hidden";
+        // A new field shows nothing old, unless it may be an old field with a new name.
+        const isNew = !Object.hasOwn(old.fields, field) && Object.hasOwn(now.fields, field);
+        if (isNew && !renamed) report("info", "FIELD_OPENED", p, `The new field ${name(b)}.`);
+        else
+          report(
+            wider ? "review" : "info",
+            wider ? "ACCESS_WIDENED" : "ACCESS_NARROWED",
+            p,
+            `Before: ${name(a)}. Now: ${name(b)}.`,
+          );
+      }
+    }
+    rest(path, old.visibility, now.visibility, ["row", "open", "fields"]);
+  };
+  const isUnique = (index: Obj) => index.unique === true;
+  const indexKey = (index: Obj) => index.fields.join(", ");
+
+  rest("", before, after, [
+    "service",
+    "clients",
+    "roles",
+    "types",
+    "choice_sets",
+    "entities",
+    "views",
+    "commands",
+    "events",
+    "ports",
+    "extensions",
+  ]);
+  each("/service", before.service, after.service, {
+    added: (_, p) => report("info", "TEXT_CHANGED", p, "New."),
+    removed: (_, p) => report("info", "TEXT_CHANGED", p, "Removed."),
+    both: (a, b, p) =>
+      a !== b && report("info", "TEXT_CHANGED", p, `Was ${show(a)}, is now ${show(b)}.`),
+  });
+  each("/clients", before.clients, after.clients, {
+    added: (c, p) => report("info", "CLIENT_ADDED", p, `New ${c.actor_kind} client.`),
+    removed: (_, p) => report("breaking", "CLIENT_REMOVED", p, "Can no longer call the service."),
+    both: (a, b, p) => rest(p, a, b, []),
+  });
+  list("", before.roles, after.roles, {
+    added: (r) =>
+      report("review", "ROLE_ADDED", "/roles", `"${r}" gets everything that is open to all roles.`),
+    removed: (r) => report("breaking", "ROLE_REMOVED", "/roles", `"${r}" is gone.`),
+  });
+  each("/types", before.types, after.types, {
+    added: (_, p) => report("info", "TYPE_ADDED", p, "New."),
+    removed: (_, p) => report("info", "TYPE_REMOVED", p, "No longer used."),
+    both: (a, b, p) => {
+      list(at(p, "values"), a.values, b.values, {
+        added: (v) => report("info", "VALUE_ADDED", p, `"${v}" is new. Clients must handle it.`),
+        removed: (v) => {
+          report("breaking", "VALUE_REMOVED", p, `"${v}" is refused.`);
+          report("data", "VALUE_REMOVED", p, `Rows with "${v}" need another value.`);
+        },
+      });
+      rest(p, a, b, ["values"]);
+    },
+  });
+  each("/choice_sets", before.choice_sets, after.choice_sets, {
+    added: (c, p) =>
+      report(
+        "review",
+        "CHOICE_SET_ADDED",
+        p,
+        `Can be changed by ${c.managed_by_roles.join(", ")}.`,
+      ),
+    removed: (_, p) => report("breaking", "CHOICE_SET_REMOVED", p, "Its endpoints are gone."),
+    both: (a, b, p) => {
+      clients(p, a.clients, b.clients);
+      list("", a.managed_by_roles, b.managed_by_roles, {
+        added: (r) =>
+          report(
+            "review",
+            "ACCESS_WIDENED",
+            at(p, "managed_by_roles"),
+            `"${r}" can now change the options.`,
+          ),
+        removed: (r) =>
+          report(
+            "info",
+            "ACCESS_NARROWED",
+            at(p, "managed_by_roles"),
+            `"${r}" can no longer change the options.`,
+          ),
+      });
+      rest(p, a, b, ["clients", "managed_by_roles"]);
+    },
+  });
+  each("/entities", before.entities, after.entities, {
+    added: (x, p) => {
+      const open = x.visibility.row.permit.some((c: Obj) => c.lit === true);
+      report(
+        open ? "review" : "info",
+        open ? "PUBLIC_ACCESS" : "ENTITY_ADDED",
+        p,
+        open ? "New, and open to everyone, also without signing in." : "New.",
+      );
+    },
+    removed: (_, p) =>
+      report(
+        "data",
+        "ENTITY_REMOVED",
+        p,
+        "All its rows are lost. If it has a new name, move them first.",
+      ),
+    both: (a, b, p) => {
+      stored(at(p, "fields"), a.fields, b.fields);
+      if ((a.track_creator ?? true) !== (b.track_creator ?? true)) {
+        report(
+          "data",
+          "CREATOR_CHANGED",
+          at(p, "track_creator"),
+          `created_by_id is ${b.track_creator === false ? "removed" : "new"}.`,
+        );
+      }
+      each(at(p, "relations"), a.relations, b.relations, {
+        added: (_, q) => report("info", "RELATION_ADDED", q, "New."),
+        removed: (_, q) => report("info", "RELATION_REMOVED", q, "Removed."),
+        both: (x, y, q) => rest(q, x, y, []),
+      });
+      for (const unique of [true, false]) {
+        const keys = (e: Obj) =>
+          (e.indexes ?? []).filter((i: Obj) => isUnique(i) === unique).map(indexKey);
+        list("", keys(a), keys(b), {
+          added: (k) =>
+            report(
+              unique ? "data" : "info",
+              "INDEX_ADDED",
+              at(p, "indexes"),
+              unique ? `Rows must now have different values in ${k}.` : `New for ${k}.`,
+            ),
+          removed: (k) => report("info", "INDEX_REMOVED", at(p, "indexes"), `Removed for ${k}.`),
+        });
+      }
+      each(at(p, "invariants"), a.invariants, b.invariants, {
+        added: (_, q) => report("data", "INVARIANT_ADDED", q, "Existing rows must fit it."),
+        removed: (_, q) => report("info", "INVARIANT_REMOVED", q, "No longer enforced."),
+        both: (x, y, q) => {
+          if (!same(x, y))
+            report("data", "INVARIANT_CHANGED", q, `Was ${show(x)}, is now ${show(y)}.`);
+        },
+      });
+      visibility(at(p, "visibility"), a, b);
+      rest(p, a, b, [
+        "fields",
+        "track_creator",
+        "relations",
+        "indexes",
+        "invariants",
+        "visibility",
+      ]);
+    },
+  });
+
+  // ── Views ─────────────────────────────────────────────────────────────────────────────────────
+
+  const selection = (path: string, old: Obj, now: Obj, exposed: boolean) => {
+    list("", old.fields, now.fields, {
+      added: (x) =>
+        report(
+          "info",
+          "OUTPUT_ADDED",
+          at(path, "fields"),
+          `"${x}" is returned to those who may read it.`,
+        ),
+      removed: (x) =>
+        report("breaking", "OUTPUT_REMOVED", at(path, "fields"), `"${x}" is no longer returned.`),
+    });
+    if (!same(old.where, now.where)) {
+      report(
+        exposed ? "review" : "info",
+        "FILTER_CHANGED",
+        at(path, "where"),
+        `Other rows may be returned, but only those the caller may see. Was ${show(old.where)}, is now ${show(now.where)}.`,
+      );
+    }
+    each(at(path, "include"), old.include, now.include, {
+      added: (_, p) => report("info", "OUTPUT_ADDED", p, "New."),
+      removed: (_, p) => report("breaking", "OUTPUT_REMOVED", p, "Is no longer returned."),
+      both: (a, b, p) => {
+        selection(p, a, b, exposed);
+        for (const key of ["sort_by", "limit"]) {
+          if (!same(a[key], b[key]))
+            report(
+              "info",
+              "PAGE_CHANGED",
+              at(p, key),
+              `Was ${show(a[key])}, is now ${show(b[key])}.`,
+            );
+        }
+        rest(p, a, b, ["fields", "where", "include", "sort_by", "limit"]);
+      },
+    });
+  };
+  each("/views", before.views, after.views, {
+    added: (v, p) => {
+      const others = v.clients.filter((c: string) => !isPerson(after, c));
+      report(
+        others.length ? "review" : "info",
+        "VIEW_ADDED",
+        p,
+        others.length ? `New for ${others.join(", ")}.` : "New.",
+      );
+    },
+    removed: (_, p) => report("breaking", "VIEW_REMOVED", p, "Is gone."),
+    both: (a, b, p) => {
+      if (a.from !== b.from)
+        report("breaking", "TYPE_CHANGED", at(p, "from"), `Was ${a.from}, is now ${b.from}.`);
+      clients(p, a.clients, b.clients);
+      incoming(at(p, "params"), a.params, b.params);
+      selection(
+        p,
+        a,
+        b,
+        b.clients.some((c: string) => !isPerson(after, c)),
+      );
+      list("", a.sort_by, b.sort_by, {
+        added: (x) => report("info", "SORT_ADDED", at(p, "sort_by"), `Can be sorted by "${x}".`),
+        removed: (x) =>
+          report(
+            "breaking",
+            "SORT_REMOVED",
+            at(p, "sort_by"),
+            `Can no longer be sorted by "${x}".`,
+          ),
+      });
+      if (a.sort_by?.[0] !== b.sort_by?.[0])
+        report("info", "ORDER_CHANGED", at(p, "sort_by"), "The usual order may be different.");
+      if (Boolean(a.count) !== Boolean(b.count)) {
+        report(
+          b.count ? "info" : "breaking",
+          "COUNT_CHANGED",
+          at(p, "count"),
+          b.count
+            ? "Callers can ask for the number of rows."
+            : "Callers can no longer ask for the number of rows.",
+        );
+      }
+      for (const [key, usual] of [
+        ["default_limit", 25],
+        ["max_limit", 100],
+      ] as const) {
+        const [x, y] = [a[key] ?? usual, b[key] ?? usual];
+        if (x !== y)
+          report(
+            key === "max_limit" && y < x ? "breaking" : "info",
+            "PAGE_CHANGED",
+            at(p, key),
+            `Was ${x}, is now ${y}.`,
+          );
+      }
+      rest(p, a, b, [
+        "from",
+        "clients",
+        "params",
+        "fields",
+        "where",
+        "include",
+        "sort_by",
+        "count",
+        "default_limit",
+        "max_limit",
+      ]);
+    },
+  });
+
+  // ── Commands ──────────────────────────────────────────────────────────────────────────────────
+
+  const writes = (path: string, old: Obj, now: Obj) => {
+    for (const entity of new Set([...Object.keys(old), ...Object.keys(now)])) {
+      const [a, b] = [old[entity] ?? {}, now[entity] ?? {}];
+      const p = at(path, entity);
+      for (const key of ["create", "update"] as const) {
+        const what = key === "create" ? "set in new rows" : "change";
+        if (b[key] && !a[key])
+          report("review", "WRITE_ADDED", at(p, key), `Can now ${key} ${entity} rows.`);
+        list("", a[key], b[key], {
+          added: (x) => report("review", "WRITE_ADDED", at(p, key), `Can now ${what} "${x}".`),
+          removed: (x) =>
+            report("info", "WRITE_REMOVED", at(p, key), `Can no longer ${what} "${x}".`),
+        });
+        if (a[key] && !b[key])
+          report("info", "WRITE_REMOVED", at(p, key), `Can no longer ${key} ${entity} rows.`);
+      }
+      if (Boolean(a.delete) !== Boolean(b.delete)) {
+        report(
+          b.delete ? "review" : "info",
+          b.delete ? "WRITE_ADDED" : "WRITE_REMOVED",
+          at(p, "delete"),
+          `${b.delete ? "Can now" : "Can no longer"} delete ${entity} rows.`,
+        );
+      }
+      rest(p, a, b, ["create", "update", "delete"]);
+    }
+  };
+  const target = (path: string, old: Obj | undefined, now: Obj | undefined) => {
+    if (!old || !now) {
+      if (old || now)
+        report(
+          "review",
+          "TARGET_CHANGED",
+          path,
+          now ? "The command now has a target." : "The command no longer has a target.",
+        );
+      return;
+    }
+    if (Boolean(old.check_version) !== Boolean(now.check_version)) {
+      report(
+        now.check_version ? "breaking" : "review",
+        "VERSION_CHECK_CHANGED",
+        at(path, "check_version"),
+        now.check_version
+          ? "expected_version must be sent."
+          : "Changes made by others can now be overwritten.",
+      );
+    }
+    if (Boolean(old.allow_hidden) !== Boolean(now.allow_hidden)) {
+      report(
+        now.allow_hidden ? "review" : "info",
+        now.allow_hidden ? "ACCESS_WIDENED" : "ACCESS_NARROWED",
+        at(path, "allow_hidden"),
+        `Rows the caller cannot read ${now.allow_hidden ? "can now" : "can no longer"} be used.`,
+      );
+    }
+    rest(path, { ...old, field: old.field ?? "id" }, { ...now, field: now.field ?? "id" }, [
+      "check_version",
+      "allow_hidden",
+    ]);
+  };
+  each("/commands", before.commands, after.commands, {
+    added: (_, p) =>
+      report("review", "COMMAND_ADDED", p, "New. Check who can run it and what it can change."),
+    removed: (_, p) => report("breaking", "COMMAND_REMOVED", p, "Is gone."),
+    both: (a, b, p) => {
+      policy(at(p, "access"), a.access, b.access);
+      clients(p, a.clients, b.clients);
+      if (a.idempotency !== b.idempotency) {
+        report(
+          b.idempotency === "required" ? "breaking" : "info",
+          "IDEMPOTENCY_CHANGED",
+          at(p, "idempotency"),
+          `Was ${a.idempotency}, is now ${b.idempotency}.`,
+        );
+      }
+      incoming(at(p, "input"), a.input, b.input);
+      outgoing(at(p, "output"), a.output, b.output);
+      each(at(p, "errors"), a.errors, b.errors, {
+        added: (_, q) => report("info", "ERROR_ADDED", q, "New."),
+        removed: (_, q) => report("info", "ERROR_REMOVED", q, "No longer used."),
+        both: (x, y, q) => {
+          if (x !== y) report("breaking", "ERROR_CHANGED", q, `Status was ${x}, is now ${y}.`);
+        },
+      });
+      target(at(p, "target"), a.target, b.target);
+      writes(at(p, "writes"), a.writes, b.writes);
+      list("", a.reads, b.reads, {
+        added: (x) =>
+          report("review", "READ_ADDED", at(p, "reads"), `The handler can now read all of ${x}.`),
+        removed: (x) =>
+          report("info", "READ_REMOVED", at(p, "reads"), `The handler can no longer read ${x}.`),
+      });
+      list("", a.emits, b.emits, {
+        added: (x) => report("info", "EMIT_ADDED", at(p, "emits"), `Can now emit ${x}.`),
+        removed: (x) => report("info", "EMIT_REMOVED", at(p, "emits"), `Can no longer emit ${x}.`),
+      });
+      list("", a.uses_ports, b.uses_ports, {
+        added: (x) =>
+          report(
+            "review",
+            "PORT_USED",
+            at(p, "uses_ports"),
+            `Can now call ${x}, so data can leave the service.`,
+          ),
+        removed: (x) =>
+          report("info", "PORT_UNUSED", at(p, "uses_ports"), `Can no longer call ${x}.`),
+      });
+      rest(p, a, b, [
+        "access",
+        "clients",
+        "idempotency",
+        "input",
+        "output",
+        "errors",
+        "target",
+        "writes",
+        "reads",
+        "emits",
+        "uses_ports",
+      ]);
+    },
+  });
+
+  // ── Events and ports ──────────────────────────────────────────────────────────────────────────
+
+  each("/events", before.events, after.events, {
+    added: (_, p) => report("info", "EVENT_ADDED", p, "New."),
+    removed: (_, p) => report("breaking", "EVENT_REMOVED", p, "Is gone."),
+    both: (a, b, p) => {
+      outgoing(at(p, "payload"), a.payload, b.payload);
+      rest(p, a, b, ["payload"]);
+    },
+  });
+  each("/ports", before.ports, after.ports, {
+    added: (_, p) => report("info", "PORT_ADDED", p, "New."),
+    removed: (_, p) => report("info", "PORT_REMOVED", p, "Removed."),
+    both: (a, b, p) => rest(p, a, b, []),
+  });
+
+  const order: Level[] = ["review", "breaking", "data", "info"];
+  return changes.sort((x, y) => order.indexOf(x.level) - order.indexOf(y.level));
+}
+
+const omit = (value: Obj, keys: string[]): Obj =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));

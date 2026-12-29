@@ -1,0 +1,32 @@
+{
+  "name": "vard-spec",
+  "version": "0.1.0",
+  "description": "Write a vard/1 backend in TypeScript: the spec language and the vard command.",
+  "license": "MIT",
+  "author": "David Toska",
+  "repository": { "type": "git", "url": "git+https://github.com/davidtoska/vard-spec.git" },
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": { "node": ">=22.18" },
+  "bin": { "vard": "./dist/cli.js" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "prepare": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "node --test \"test/*.test.ts\"",
+    "example": "node dist/cli.js build examples/tasks/service.vard.ts --out examples/tasks/vard.json",
+    "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm test && pnpm example --check"
+  },
+  "dependencies": {
+    "vard-format": "github:davidtoska/vard-format#143c84cd3301e15ca360b82b398796cc67d1641d"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "^22.18.0",
+    "typescript": "^7.1.2"
+  }
+}

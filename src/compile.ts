@@ -1,0 +1,239 @@
+import type { VardDocument } from "vard-format";
+import {
+  type EntityInput,
+  entity,
+  type Fields,
+  type IncludeInput,
+  type Named,
+  type ServiceInput,
+  type Write,
+} from "./builders.ts";
+import { type Condition, e } from "./conditions.ts";
+import { type Field, f } from "./fields.ts";
+import { allow, toPolicy } from "./policy.ts";
+import { refName } from "./refs.ts";
+
+/** Used when the service has no User of its own. */
+const DEFAULT_USER = entity("User", {
+  track_creator: false,
+  fields: { name: f.string().length(1, 120), email: f.email().unique() },
+  visibility: {
+    row: allow.authenticated(),
+    open: ["name"],
+    fields: { email: allow.self() },
+  },
+});
+
+/** Keys that only have a meaning on an entity field. */
+const STORAGE_KEYS = ["unique", "on_delete"];
+
+function toField(field: Field, where: string, stored: boolean): Record<string, unknown> {
+  if (field?.__kind !== "field") throw new Error(`${where} must be a field, such as f.string().`);
+  const { target, ...data } = field.data;
+  if (stored) {
+    for (const key of ["optional", "array"]) {
+      if (data[key]) {
+        const hint = key === "optional" ? "Use .nullable()." : "Use an entity of its own.";
+        throw new Error(`${where} is stored and cannot be .${key}(). ${hint}`);
+      }
+    }
+    return target === undefined ? data : { ...data, references: target };
+  }
+  for (const key of STORAGE_KEYS) delete data[key];
+  return data;
+}
+
+const mapValues = <T, R>(items: Record<string, T> | undefined, fn: (item: T, key: string) => R) =>
+  Object.fromEntries(Object.entries(items ?? {}).map(([key, item]) => [key, fn(item, key)]));
+
+const toFields = (fields: Fields | undefined, where: string, stored = false) =>
+  mapValues(fields, (field, name) => toField(field, `${where}.${name}`, stored));
+
+const toWhere = (where: Condition | Condition[] | undefined): { where?: Condition } => {
+  const list = where === undefined ? [] : [where].flat();
+  return list.length === 0 ? {} : { where: e.and(...list) };
+};
+
+function toInclude({ where, include, ...rest }: IncludeInput): Record<string, unknown> {
+  return {
+    ...rest,
+    ...toWhere(where),
+    ...(include ? { include: mapValues(include, toInclude) } : {}),
+  };
+}
+
+function toWrites(writes: Write[], where: string): Record<string, unknown> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const { entity, ...change } of writes) {
+    const merged = out[entity] ?? {};
+    out[entity] = merged;
+    for (const [key, value] of Object.entries(change)) {
+      if (key in merged) throw new Error(`${where} has write.${key}() on ${entity} twice.`);
+      merged[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Unknown keys follow along into the document on purpose: vard-format then rejects them, so a
+ * misspelled access rule can never be dropped without a word.
+ */
+function toEntity(def: EntityInput, where: string): Record<string, unknown> {
+  const { fields, relations, visibility, ...rest } = def;
+  const { row, open, fields: rules, ...unknown } = visibility ?? {};
+  return {
+    ...rest,
+    fields: toFields(fields, where, true),
+    ...(relations
+      ? {
+          relations: mapValues(relations, ({ target, ...r }, name) => ({
+            target: refName(target, `${where}.relations.${name}`),
+            ...r,
+          })),
+        }
+      : {}),
+    visibility: {
+      ...unknown,
+      row: toPolicy(row, "row", `${where}.visibility.row`),
+      open: open ?? [],
+      ...(rules
+        ? {
+            fields: mapValues(rules, (rule, name) =>
+              toPolicy(rule!, "row", `${where}.visibility.fields.${name}`),
+            ),
+          }
+        : {}),
+    },
+  };
+}
+
+/** Turns the spec into a vard/1 document. It is not validated here, see build(). */
+export function compile(service: ServiceInput): VardDocument {
+  const {
+    service: info,
+    clients,
+    roles,
+    types,
+    choice_sets,
+    entities,
+    views,
+    commands,
+    events,
+    ports,
+    extensions,
+    ...unknown
+  } = service;
+
+  const exposed: string[] = [];
+  const clientDefs = mapValues(clients, ({ default_exposed, ...client }, name) => {
+    if (default_exposed && client.actor_kind !== "user") {
+      throw new Error(
+        `Client "${name}" is not used by people and cannot have default_exposed. List it on each view and command it may use.`,
+      );
+    }
+    if (default_exposed) exposed.push(name);
+    return client;
+  });
+
+  const section = <D extends Named<string> & { def: any }>(
+    items: D[] | undefined,
+    kind: D["__kind"],
+    build: (def: D["def"], where: string) => unknown,
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const item of items ?? []) {
+      if (item?.__kind !== kind) throw new Error(`Expected only definitions of kind ${kind} here.`);
+      if (Object.hasOwn(out, item.name))
+        throw new Error(`The ${kind} "${item.name}" is there twice.`);
+      out[item.name] = build(item.def, item.name);
+    }
+    return out;
+  };
+  const names = (refs: ({ name: string } | string)[] | undefined, where: string) =>
+    (refs ?? []).map((ref) => refName(ref, where));
+  const optional = (key: string, value: Record<string, unknown>) =>
+    Object.keys(value).length > 0 ? { [key]: value } : {};
+
+  const allEntities = entities.some((x) => x?.name === "User")
+    ? entities
+    : [DEFAULT_USER, ...entities];
+
+  return toJson({
+    ...unknown,
+    format: "vard/1",
+    service: info,
+    clients: clientDefs,
+    roles,
+    ...optional(
+      "types",
+      section(types, "enum", (def) => def),
+    ),
+    ...optional(
+      "choice_sets",
+      section(choice_sets, "choice_set", (def) => ({ ...def, clients: def.clients ?? exposed })),
+    ),
+    entities: section(allEntities, "entity", toEntity),
+    views: section(views, "view", ({ from, params, where, include, ...rest }, name) => ({
+      ...rest,
+      from: refName(from, `${name}.from`),
+      clients: rest.clients ?? exposed,
+      ...(params ? { params: toFields(params, `${name}.params`) } : {}),
+      ...toWhere(where),
+      ...(include ? { include: mapValues(include, toInclude) } : {}),
+    })),
+    commands: section(commands, "command", (def, name) => {
+      const { access, input, output, target, reads, writes, emits, uses_ports, ...rest } = def;
+      return {
+        ...rest,
+        access: toPolicy(access, "target", `${name}.access`),
+        clients: rest.clients ?? exposed,
+        idempotency: rest.idempotency ?? "optional",
+        input: toFields(input, `${name}.input`),
+        output: toFields(output, `${name}.output`),
+        errors: rest.errors ?? {},
+        ...(target
+          ? { target: { ...target, entity: refName(target.entity, `${name}.target`) } }
+          : {}),
+        reads: names(reads, `${name}.reads`),
+        writes: toWrites(writes ?? [], name),
+        emits: names(emits, `${name}.emits`),
+        ...(uses_ports ? { uses_ports: names(uses_ports, `${name}.uses_ports`) } : {}),
+      };
+    }),
+    ...optional(
+      "events",
+      section(events, "event", ({ payload, ...rest }, name) => ({
+        ...rest,
+        payload: toFields(payload, name),
+      })),
+    ),
+    ...optional(
+      "ports",
+      section(ports, "port", ({ methods, ...rest }, name) => ({
+        ...rest,
+        methods: mapValues(methods as Record<string, any>, ({ input, output, ...m }, method) => ({
+          ...m,
+          input: toFields(input, `${name}.${method}.input`),
+          output: toFields(output, `${name}.${method}.output`),
+        })),
+      })),
+    ),
+    ...(extensions ? { extensions } : {}),
+  }) as VardDocument;
+}
+
+/** A copy with only what JSON can hold. JSON.stringify would drop or change the rest silently. */
+function toJson(value: unknown, path = ""): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
+  if (Array.isArray(value)) return value.map((v, i) => toJson(v, `${path}/${i}`));
+  if (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, v]) => v !== undefined)
+        .map(([key, v]) => [key, toJson(v, `${path}/${key}`)]),
+    );
+  }
+  throw new Error(`${path || "/"} has a value that cannot be written as JSON: ${String(value)}`);
+}

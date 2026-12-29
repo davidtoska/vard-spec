@@ -72,7 +72,7 @@ pnpm check
 
 `pnpm check` builds, checks types and style, runs the tests and checks that the example is up to date. The tests write the two apps from the conformance tests of vard-format in this language, and expect exactly the same documents.
 
-The first generator, for the older `srv/1` format, is in [backend-dsl](https://github.com/davidtoska/backend-dsl/tree/feat/srv-studio). What comes next is in the [roadmap](docs/roadmap.md).
+What comes next is in the [roadmap](docs/roadmap.md).
 
 ## License
 

@@ -48,7 +48,8 @@ An application is built in a controlled order, where each step has a finished re
 | 1. Describe the server | A vard/1 document | The validator, and `vard diff` for changes in access |
 | 2. Generate the server | A running service, with handlers written by hand | The conformance tests, and tests of the handlers |
 | 3. Describe the user interface | A document in a new format, with a spec language of its own | A validator that also reads the vard/1 document |
-| 4. Generate the user interface | Screens that call the service | Tests in a browser |
+| 4. Generate the user interface | Screens that work, but may look plain | Tests in a browser |
+| 5. Decorate | The same screens with a theme, icons and a style | The same tests, which must still pass |
 
 - **The dependency goes one way.** The interface format builds on the vard/1 document, and only uses its views, commands and options by name. vard/1 knows nothing about it, and can be frozen.
 - **It depends on the document, not on the generated code.** Any server that follows vard/1 then works, whatever made it.
@@ -98,6 +99,17 @@ A framework on top of vard-spec, with modules as a central part. It would be a r
 
 A framework module could then hold more than its part of the spec: the handlers behind its commands, the adapters it can use, and perhaps screens. That may answer the first of the open questions below.
 
+## Wanted: safe first, beautiful afterwards
+
+This is the heart of it: first an application that is safe and works, even if it is not pretty yet. Then it can be decorated, without touching what makes it safe.
+
+- **Decoration is a step of its own, after everything else.** It can be left out, done later, or done again. There can be more than one such step.
+- **It cannot change what the application does.** Access, checks and data belong to the steps before. The server refuses the same things, whatever a screen looks like.
+- **Themes** can be shared between applications, as in WordPress, but hold only CSS, icons, fonts and images. A theme never holds code that runs.
+- **Icons are named by meaning.** The interface says `delete` or `save`, and the theme decides how it is drawn. A whole set can be replaced without touching a screen.
+- **A theme brings everything it uses**, and fetches nothing from other sites. Otherwise a style could reveal who uses the application.
+- **Decoration must not hide what matters.** Tests check that main actions, errors and warnings can still be seen and reached, also with a keyboard.
+
 ## Wanted: a spec language for interfaces
 
 A language for describing user interfaces, made the same way as the one for servers. The working name is **vard-ui-spec**.
@@ -127,7 +139,7 @@ export default defineInterface(service, {
 - A form gets its fields, types and limits from the input of the command. Only labels and order are written here.
 - More targets can come later, from the same document. Elm is one idea, since it is strict and predictable like the rest. A2UI is another.
 
-**The spec decides much of how it looks, and CSS comes last.** A screen should be nearly finished when it is generated.
+**The spec decides much of how it looks, and CSS comes last.** A generated screen should be complete and easy to use, even if it looks plain.
 
 | Decided in the spec | Decided in CSS at the end |
 |---|---|

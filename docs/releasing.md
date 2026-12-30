@@ -2,7 +2,7 @@
 
 This package and [vard-format](https://github.com/davidtoska/vard-format) always have the same version, and are released together. vard-format comes first, and `vard-spec` x.y.z builds on `vard-format` x.y.z. If only one of them has changed, the other gets the new number too, and its changelog says so. The largest change in either of them decides the number.
 
-All work happens on `main`. Every release has a git tag. What the numbers mean is in [stability](stability.md#versions).
+All work happens on `main`. Every release has a git tag, and both repositories are tagged in the same go. Never leave a version tagged in only one of them. What the numbers mean is in [stability](stability.md#versions).
 
 1. [Release vard-format](https://github.com/davidtoska/vard-format/blob/main/docs/releasing.md) with the new version.
 2. Set the same version in `package.json`, both for this package and in the tag of `vard-format`, and run `pnpm install`. Set the version and date in `CHANGELOG.md`.

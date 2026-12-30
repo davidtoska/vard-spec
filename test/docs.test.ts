@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validate } from "vard-format";
 import { CHANGE_CODES } from "../src/diff.ts";
-import { compile } from "../src/index.ts";
+import { allow, compile, diff } from "../src/index.ts";
+import { toPolicy } from "../src/policy.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
@@ -27,9 +28,12 @@ const Task = entity("Task", {
 `;
 
 test("the code in the documentation works", async () => {
-  const readme = examples("README.md");
-  assert.equal(readme.length, 1);
-  writeFileSync(join(dir, "readme.ts"), readme[0]!);
+  const specs = { "readme.ts": "README.md", "start.ts": "docs/getting-started.md" };
+  for (const [file, path] of Object.entries(specs)) {
+    const found = examples(path);
+    assert.equal(found.length, 1);
+    writeFileSync(join(dir, file), found[0]!);
+  }
   const blocks = examples("docs/guide.md").map((code) =>
     code.startsWith("access:") ? `void {${code}};` : `{\n${code}}`,
   );
@@ -39,12 +43,40 @@ test("the code in the documentation works", async () => {
     stdio: ["ignore", "inherit", "inherit"],
   });
   const load = (file: string) => import(pathToFileURL(join(dir, file)).href);
-  assert.deepEqual(validate(compile((await load("readme.ts")).default)), {
-    valid: true,
-    errors: [],
-    warnings: [],
-  });
+  for (const file of Object.keys(specs)) {
+    const result = validate(compile((await load(file)).default));
+    assert.deepEqual(result, { valid: true, errors: [], warnings: [] });
+  }
+
+  // What the page for getting started says about the change to it.
+  const { default: before } = await load("start.ts");
+  const after = structuredClone(compile(before));
+  after.roles.push("admin");
+  after.entities.Note.visibility.row = toPolicy(
+    allow.any(allow.owner(), allow.role("admin")),
+    "row",
+    "",
+  );
+  const codes = diff(compile(before), after).map((c) => `  ${c.code} ${c.path}\n`);
+  assert.ok(read("docs/getting-started.md").includes(`this (2)\n${codes.join("")}\`\`\``));
   await load("guide.ts");
+});
+
+test("links in the documentation lead somewhere", () => {
+  const docs = readdirSync(join(root, "docs")).map((file) => `docs/${file}`);
+  for (const from of ["README.md", "CHANGELOG.md", "AGENTS.md", ...docs]) {
+    for (const [, link] of read(from).matchAll(/\]\((?!https?:)([^)]+)\)/g)) {
+      const [path, anchor] = link!.split("#");
+      const target = path ? join(dirname(from), path) : from;
+      const anchors = [...read(target).matchAll(/^#+ (.+)$/gm)].map((m) =>
+        m[1]!
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N} _-]/gu, "")
+          .replaceAll(" ", "-"),
+      );
+      if (anchor) assert.ok(anchors.includes(anchor), `${from}: ${link}`);
+    }
+  }
 });
 
 test("every change code is explained, and only those", () => {

@@ -24,7 +24,7 @@
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm api --check && pnpm example --check && pnpm test"
   },
   "dependencies": {
-    "vard-format": "github:davidtoska/vard-format#143c84cd3301e15ca360b82b398796cc67d1641d"
+    "vard-format": "github:davidtoska/vard-format#v0.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

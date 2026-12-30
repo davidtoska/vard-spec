@@ -2,7 +2,7 @@
 
 The TypeScript language for writing [vard/1](https://github.com/davidtoska/vard-format) documents, and the `vard` command. The format is defined in vard-format. Nothing here may add to it or interpret it differently.
 
-This repository is kept stable. Read `docs/stability.md` before you change anything public, and `docs/decisions.md` before you change how something works. New features are tried in another repository first.
+**The goal is to freeze this repository at 1.0.0, with a public interface that never breaks.** Judge every change by whether we can live with it for years. Read `docs/stability.md` before you change anything public, and `docs/decisions.md` before you change how something works. New features are tried in another repository first.
 
 ## Where things are
 
@@ -20,7 +20,7 @@ This repository is kept stable. Read `docs/stability.md` before you change anyth
 - A new shortcut must give a document that a person can review. Do not hide who gets access.
 - `examples/tasks/vard.json` is generated. Run `pnpm example`.
 - A new change code in `src/diff.ts` must be explained in `docs/diff.md`.
-- To use a newer format, change the commit of `vard-format` in `package.json` and run `pnpm install`.
+- To use a newer format, change the tag of `vard-format` in `package.json` and run `pnpm install`.
 
 ## Needs a person's approval
 

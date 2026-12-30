@@ -1,6 +1,6 @@
 # Stability
 
-People and tools should be able to rely on this package for years. It is therefore small, and changes slowly. New ideas are tried in another repository first, and come here when they have been used in practice.
+**The goal is to freeze this repository at 1.0.0, with a public interface that never breaks.** People and tools should be able to rely on it for years. It is therefore small, and changes slowly. New ideas are tried in another repository first, and come here when they have been used in practice.
 
 ## What you can rely on
 
@@ -31,7 +31,7 @@ Before 1.0.0, a minor version may break things. Every such change is in the [cha
 
 ## Before 1.0.0
 
-1. vard-format 1.0.0 is published, and this package depends on that version instead of a commit.
+1. vard-format 1.0.0 is published, and this package depends on that version from npm.
 2. A real application has been written in the language, without a need to change it.
 
 ## Changing something that is locked

@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       vard-format:
-        specifier: github:davidtoska/vard-format#143c84cd3301e15ca360b82b398796cc67d1641d
-        version: https://codeload.github.com/davidtoska/vard-format/tar.gz/143c84cd3301e15ca360b82b398796cc67d1641d
+        specifier: github:davidtoska/vard-format#v0.1.0
+        version: https://codeload.github.com/davidtoska/vard-format/tar.gz/905835028ce15de68bb103d39da22afbdfeded72
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.12
@@ -230,8 +230,8 @@ packages:
   undici-types@6.21.0:
     resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
-  vard-format@https://codeload.github.com/davidtoska/vard-format/tar.gz/143c84cd3301e15ca360b82b398796cc67d1641d:
-    resolution: {gitHosted: true, integrity: sha512-6YFqZ3ljsD9VpNAY8vF9drZ8i23lF5Lzvx1IqhKEvApjwxPvDY3PJ+utYeYCEoeh4cMwFSm8YMbSJvGRMSMflQ==, tarball: https://codeload.github.com/davidtoska/vard-format/tar.gz/143c84cd3301e15ca360b82b398796cc67d1641d}
+  vard-format@https://codeload.github.com/davidtoska/vard-format/tar.gz/905835028ce15de68bb103d39da22afbdfeded72:
+    resolution: {gitHosted: true, integrity: sha512-hSbrYhaIsAxNuhpo9DQ4z5c0AIeLM0nBw07mgbEpZnJP9NZmV2GKwUtKi9q2YwNc6WNOBOsrLHO4GXKypYRRag==, tarball: https://codeload.github.com/davidtoska/vard-format/tar.gz/905835028ce15de68bb103d39da22afbdfeded72}
     version: 0.1.0
     engines: {node: '>=22'}
 
@@ -373,4 +373,4 @@ snapshots:
 
   undici-types@6.21.0: {}
 
-  vard-format@https://codeload.github.com/davidtoska/vard-format/tar.gz/143c84cd3301e15ca360b82b398796cc67d1641d: {}
+  vard-format@https://codeload.github.com/davidtoska/vard-format/tar.gz/905835028ce15de68bb103d39da22afbdfeded72: {}

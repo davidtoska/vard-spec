@@ -127,6 +127,20 @@ export default defineInterface(service, {
 - A form gets its fields, types and limits from the input of the command. Only labels and order are written here.
 - More targets can come later, from the same document. Elm is one idea, since it is strict and predictable like the rest. A2UI is another.
 
+**The spec decides much of how it looks, and CSS comes last.** A screen should be nearly finished when it is generated.
+
+| Decided in the spec | Decided in CSS at the end |
+|---|---|
+| Which component is used: table, cards, form, tabs | Colours and fonts |
+| Layout: columns, groups, side panel, what comes first | Exact sizes and spacing |
+| Emphasis: the main action, a warning, less important text | Borders, corners and shadows |
+| What happens on a small screen | Movement |
+| Loading, empty lists and errors | The look of the brand |
+
+- **The choices are named and few**, such as `emphasis: "primary"` or `density: "compact"`. The spec never holds free CSS, colours or pixels, since it could then not be checked, or used for another target.
+- **The generated HTML has fixed class names and CSS variables.** They are a contract, so that a style still works after everything is generated again.
+- **The generator brings a plain style** that works and is accessible. The CSS of the app is a file of its own, which is never overwritten.
+
 ## Idea: the interface format, inspired by A2UI
 
 [A2UI](https://a2ui.org/specification/v1.0-a2ui/) is an open protocol from Google, where an AI agent describes an interface as JSON and the client draws it. It is made for agents that send screens while they run, and does not know vard/1. Some of its ideas fit here:

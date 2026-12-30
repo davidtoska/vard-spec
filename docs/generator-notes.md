@@ -49,6 +49,14 @@ A framework on top of vard-spec, with modules as a central part. It would be a r
 
 A framework module could then hold more than its part of the spec: the handlers behind its commands, the adapters it can use, and perhaps screens. That may answer the first of the open questions below.
 
+## Idea: the first target
+
+A *target* is what the generator makes from a document. The first could be Node.js with SQLite, with almost no dependencies.
+
+- **SQLite first.** One file, no server, and quick to test. PostgreSQL should follow before 1.0.0, since databases answer differently, for example when two changes come at the same time.
+- **The addresses are given by the format:** one for each view and one for each command, such as `/views/task.list` and `/commands/task.create`. In addition come fixed ones for options and files.
+- **The target adds what the format leaves out**, such as sign-in and a health check.
+
 ## Ideas for the generator
 
 - **Ports with adapters.** The document declares the port, such as sending mail. The generator makes the interface, and the project chooses the adapter: SMTP, a mail service, or a fake one for tests.

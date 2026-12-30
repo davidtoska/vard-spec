@@ -1,0 +1,52 @@
+# Notes: the generator and modules
+
+From a conversation on 2026-12-30. These are notes, not documentation. Nothing here is built yet, and only the first part is decided.
+
+## Decided
+
+**The automatic `User` goes away.** Today `compile` adds a `User` with `name` and `email` when the service has none. That is an access rule nobody wrote, and at 1.0.0 it would be frozen. Without it, `MISSING_USER` from vard-format tells people to write their own or choose a module.
+
+The format still needs an entity named `User` in every document. Only the hidden default is removed.
+
+To do, before 1.0.0:
+
+- [ ] Remove `DEFAULT_USER` from `src/compile.ts`, and the comment in `src/builders.ts`.
+- [ ] Write a `User` in `examples/tasks`, which uses the default today.
+- [ ] Update `docs/guide.md`, and the test "a service without a User gets a simple one".
+- [ ] Check the examples in the README and in getting started, and show a short `User` to copy.
+- [ ] Add it to the changelog as a breaking change.
+
+## The goal
+
+A deterministic generator that turns a finished vard/1 document into as much of a safe service as possible. The same document and the same version of the generator always give the same code, byte for byte.
+
+It lives in a repository of its own, see the [roadmap](../roadmap.md).
+
+## Modules: the direction
+
+Ready-made parts, such as users, role assignment and an audit log, that can be used again from project to project.
+
+- **A module is a TypeScript function in an npm package.** It returns entities, views, commands and ports, and the app adds them to `defineService`. This works today. It was tried with users, a command that assigns a role, and a mail port.
+- **The app chooses its modules.** No role or user appears by itself.
+- **The format stays one finished document.** The generator, and the person who approves access, see everything in one place.
+- **Finished documents are not merged.** Both have a `User`, so they collide. In a simple merge the order decided which rules counted, and the result could be valid while showing `User` to everyone.
+- **A collision is always an error.** Groups in names help: `user.assignRole`.
+- **Upgrading a module is reviewed with `vard diff`**, like any other change.
+
+A helper such as `use(users)` can come in 1.x, after two or three real modules have shown what is needed.
+
+## Ideas for the generator
+
+- **Ports with adapters.** The document declares the port, such as sending mail. The generator makes the interface, and the project chooses the adapter: SMTP, a mail service, or a fake one for tests.
+- **An outbox.** What shall be sent is stored in the same transaction as the change, and sent afterwards. In vard/1 this fits events, which already work this way. A port is called directly from the handler.
+- **At least once, not exactly once.** A service can crash after sending and before writing that it did. Each message therefore has a fixed id, which the adapter passes on so that the receiver can reject a copy.
+- **Queues.** The simplest is a table in the database that the server reads from. Another adapter can use an external queue or pub/sub service. All adapters follow the same rules for retries and for messages that keep failing.
+- **Ready-made screens.** Lists, forms and detail pages from the fields and views, in plain JavaScript.
+
+## Open questions
+
+- How does a module deliver its handlers? The format does not describe them, so the generator must decide.
+- Roles are fixed in the document. Assigning them is data, and the sign-in must read it. Where does that belong?
+- How does an app add a relation or a field to an entity from a module? A field works today when the module takes it as an argument.
+- Does a form know what a reference in an input points to? Today `f.ref()` in an input becomes a plain `uuid` in the document.
+- Does the generator make the screens, or does a package of its own?

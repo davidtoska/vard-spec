@@ -265,6 +265,22 @@ Generated code and handwritten code live in separate files, so that everything g
 
 Open: may the generator make an empty handler file the first time, and then leave it alone?
 
+## Open: who listens to an event
+
+The first half of domain events is in vard/1 today. An event and its content are declared under `events`, a command lists it in `emits`, and it is stored in the same transaction as the change.
+
+The other half is missing: nothing in the document says what happens afterwards. A person who reads it sees that `CaseReported` is announced, but not that it leads to a mail.
+
+A reaction could be described as an event that starts a command: when `CaseReported` comes, run `case.notify`. The command calls the port, and has the usual limits on what it may read, write and call.
+
+- **It can start in the framework**, and move to vard/1 as an optional key in 1.x if it proves useful.
+- **It must handle the same event twice.** The id of the event can be used as the `Idempotency-Key`.
+- **Who is calling?** A reaction runs without a person, so it needs a client with `actor_kind: "service"`, and access that says so.
+- **Chains must end.** A reaction can cause a new event, so a tool should find circles and warn.
+- **The content is a copy.** Whoever receives an event sees all of it, without the rules in `visibility`. An event should therefore hold ids, and not sensitive data.
+
+**To settle before 1.0.0:** the standard does not require an event to have an id and a time, though it may be delivered twice.
+
 ## Ideas for the generator
 
 - **Ports with adapters.** The document declares the port, such as sending mail. The generator makes the interface, and the project chooses the adapter: SMTP, a mail service, or a fake one for tests.

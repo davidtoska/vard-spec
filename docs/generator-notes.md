@@ -20,7 +20,7 @@ To do, before 1.0.0:
 
 A deterministic generator that turns a finished vard/1 document into as much of a safe service as possible. The same document and the same version of the generator always give the same code, byte for byte.
 
-It lives in a repository of its own, see the [roadmap](../roadmap.md).
+It lives in a repository of its own, see the [roadmap](roadmap.md).
 
 ## Modules: the direction
 

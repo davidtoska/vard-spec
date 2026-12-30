@@ -14,7 +14,7 @@ Everything else is tried in a repository for experiments first:
 
 ## Notes for the generator
 
-Ideas about modules, adapters and queues are in [these notes](notes/2026-12-30-generator-and-modules.md).
+Ideas about modules, adapters and queues are in [these notes](generator-notes.md).
 
 - Handlers in folders by group: `src/handlers/task/create.ts` for `task.create`.
 - Tool names for AI as `task_create`, since some do not accept a dot.

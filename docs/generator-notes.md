@@ -222,6 +222,32 @@ A *target* is what the generator makes from a document. The first could be Node.
 - **The addresses are given by the format:** one for each view and one for each command, such as `/views/task.list` and `/commands/task.create`. In addition come fixed ones for options and files.
 - **The target adds what the format leaves out**, such as sign-in and a health check.
 
+## Wanted: few choices for AI
+
+An AI that helps to build an application gets a limited number of choices in every step. It should not be able to write more than a person has time to read.
+
+- **It writes specs, not free code**, and only what the format allows.
+- **A person reads small changes.** `vard diff` shows what they mean, instead of thousands of lines of code.
+- **People can write by hand too.** Data models and access need precision, and are good to write yourself. An AI can fill in views and screens. Both go through the same checks.
+- **Handlers are the exception**, since they are code. They are small, can only do what the command declares, and must be read.
+
+## Wanted: freeze a small part at a time
+
+Write a draft, let an AI work on it, freeze a small part, and go on. Each part of a spec is either a draft or frozen.
+
+| | Draft | Frozen |
+|---|---|---|
+| May be changed by | People and AI | Only a person, by opening it again |
+| Checked by | The validator | The validator, and a comparison with what was frozen |
+| In production | No, only while developing | Yes |
+
+- **A person freezes**, for example with a command such as `vard freeze task.list`. An AI may suggest it, but not do it.
+- **What is frozen is stored in a file of its own**, with an exact copy of the parts. The build fails when the spec no longer agrees with it. vard/1 needs no change for this.
+- **What a part depends on is frozen with it.** A view means nothing without the entity it reads and the access rules there. The tool shows what comes along.
+- **A draft must not open what is frozen.** A new command that writes to a frozen entity changes nothing in the entity, but gives someone more power over its data. That must be stopped until a person has approved it.
+- **Additions may be allowed**, such as a new field that nobody can read yet. `vard diff` already sorts changes by what they mean, and can be used for this.
+- **The rule must be enforced outside the AI.** If it can edit the file with what is frozen, nothing is frozen. Changes to that file need approval, for example in the pull request.
+
 ## Wanted: a generation gap
 
 Generated code and handwritten code live in separate files, so that everything generated can be made again at any time without losing work.
@@ -249,6 +275,7 @@ Open: may the generator make an empty handler file the first time, and then leav
 
 ## Open questions
 
+- Is a part marked as frozen in the spec itself, or only in the file beside it? Only the file is safer, since there is one place to protect.
 - How does a module deliver its handlers? The format does not describe them, so the generator must decide.
 - Roles are fixed in the document. Assigning them is data, and the sign-in must read it. Where does that belong?
 - How does an app add a relation or a field to an entity from a module? A field works today when the module takes it as an argument.

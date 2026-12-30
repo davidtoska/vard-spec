@@ -73,6 +73,29 @@ Ready-made parts, such as users, role assignment and an audit log, that can be u
 
 A helper such as `use(users)` can come in 1.x, after two or three real modules have shown what is needed.
 
+## Wanted: good error messages
+
+A mistake should be found early, in the file where it was made, with a hint about how to fix it. That goes for every step, and for people as well as for an AI that writes a spec.
+
+Mistakes are found in two places today: by TypeScript in the editor, and by `vard build`, which also runs the validator of vard-format. `vard check` checks a finished document. This is what `vard build` said when mistakes were made on purpose in `examples/tasks`:
+
+| Mistake | Today | Should be better |
+|---|---|---|
+| The entity name `my task` | Explains the rule and suggests `MyTask` | Seven errors for one mistake. One is enough |
+| The role `admn` | Suggests `admin` | |
+| The field `titel` | "There is no field on Task named titel" | Does not suggest `title`, and adds two errors that follow from the first |
+| The key `visibilty` | "Project.visibility.row needs a rule" | Does not mention the misspelled key |
+| A syntax error | Only the text of the error | Does not say which file or line |
+
+Goals for all the tools:
+
+- **Point to the spec.** Today the place is a path in the document, such as `/entities/Task/visibility/open/3`. It should also name the file and line in TypeScript.
+- **One mistake gives one error.** What follows from it is hidden, or gathered under it.
+- **Say what is wrong, why, and what to write instead.**
+- **The same form everywhere**, with a fixed code and `--json`, also when the spec cannot be compiled. An AI can then correct itself.
+
+The wording is not locked at 1.0.0, so most of this can come later. Exit codes and the form of `--json` are locked, and must be right before.
+
 ## Wanted: many small packages
 
 Small npm packages that each bring one feature. A package has two halves:
@@ -174,6 +197,22 @@ After signing in, an interface can ask which views and commands the caller may u
 - **It cannot know about single rows.** The rule *never allowed* in chapter 2 of the standard already says who can be turned away without looking at a row. The answer would be "never" or "perhaps", and the row decides the rest.
 - **It only tells the caller about themselves**, and never names what their client is not listed for.
 - **It is not in vard/1 today.** It can be a new address in 1.x, or something the target adds first. In vard/1 every interface could use it, whatever made the server.
+
+## Idea: openings in a finished screen
+
+A screen can have named openings, *slots*, where a component written by hand is put in, for example a Web Component in plain JavaScript.
+
+- **The component gets only what the slot declares:** data the screen has already fetched, and the commands it may start.
+- **If it needs more, that is written in the interface spec**, so that the validator and a person see it.
+- **This is a rule for order, not a wall.** Code on the page can do what the signed-in user can do. The server still decides, but a component from others must be read before it is used.
+
+## Idea: a fast loop while developing
+
+A new screen often needs new data, and then the server spec must change too. That is on purpose, since new access to data must be declared. It should only feel quick:
+
+- **A watch mode** checks, generates and restarts when a spec is saved. Handlers are not touched.
+- **A new screen on existing views** needs nothing new from the server. **A new view** needs a new server, but no change in the database.
+- **A change in stored data** needs a migration, and is never done silently.
 
 ## Idea: the first target
 

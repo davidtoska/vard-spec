@@ -5,7 +5,7 @@ This package and [vard-format](https://github.com/davidtoska/vard-format) always
 All work happens on `main`. Every release has a git tag, and both repositories are tagged in the same go. Never leave a version tagged in only one of them. What the numbers mean is in [stability](stability.md#versions).
 
 1. [Release vard-format](https://github.com/davidtoska/vard-format/blob/main/docs/releasing.md) with the new version.
-2. Set the same version in `package.json`, both for this package and in the tag of `vard-format`, and run `pnpm install`. Set the version and date in `CHANGELOG.md`.
+2. Set the same version in `package.json`, both for this package and in the tag of `vard-format`, and run `pnpm install`. Set the version and date in `CHANGELOG.md`, and the version in `README.md` and `docs/getting-started.md`.
 3. Run `pnpm check`. It fails if the versions are different. If `api.txt` or an expected document has changed, a person must have approved it.
 4. Push to `main`, and wait for CI to pass.
 5. Tag that commit, and push the tag:

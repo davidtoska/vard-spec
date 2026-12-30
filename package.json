@@ -1,6 +1,6 @@
 {
   "name": "vard-spec",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Write a vard/1 backend in TypeScript: the spec language and the vard command.",
   "license": "MIT",
   "author": "David Toska",
@@ -24,7 +24,7 @@
     "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm api --check && pnpm example --check && pnpm test"
   },
   "dependencies": {
-    "vard-format": "github:davidtoska/vard-format#v0.1.0"
+    "vard-format": "github:davidtoska/vard-format#v0.1.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

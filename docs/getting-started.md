@@ -5,7 +5,7 @@ You need Node.js 22.18 or newer. It runs TypeScript directly, so there is nothin
 ## 1. Install
 
 ```sh
-npm install --save-dev --save-exact github:davidtoska/vard-spec#v0.1.0
+npm install --save-dev --save-exact github:davidtoska/vard-spec#v0.1.1
 ```
 
 The package is not on npm yet, so it is fetched from GitHub and built on your machine. With pnpm you must first allow it to run its build. pnpm prints the line to add.

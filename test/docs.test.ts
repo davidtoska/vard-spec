@@ -66,6 +66,9 @@ test("the version is the same as the format's", () => {
   const { version, dependencies } = JSON.parse(read("package.json"));
   assert.equal(JSON.parse(read("node_modules/vard-format/package.json")).version, version);
   assert.ok(dependencies["vard-format"].endsWith(version), dependencies["vard-format"]);
+  assert.ok(read("README.md").includes(`Status: ${version},`));
+  assert.ok(read("docs/getting-started.md").includes(`vard-spec#v${version}\n`));
+  assert.ok(read("CHANGELOG.md").includes(`\n## ${version} (`));
 });
 
 test("links in the documentation lead somewhere", () => {

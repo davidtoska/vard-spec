@@ -35,6 +35,18 @@ Ready-made parts, such as users, role assignment and an audit log, that can be u
 
 A helper such as `use(users)` can come in 1.x, after two or three real modules have shown what is needed.
 
+## Idea: an application framework
+
+A framework on top of vard-spec, with modules as a central part. It would be a repository of its own, so that vard-format and vard-spec can stay small and frozen.
+
+| Part | Does |
+|---|---|
+| vard-format | The contract: what a document means |
+| vard-spec | The language the app and its modules are written in |
+| The framework | Brings together modules, handlers and adapters, and runs the generator |
+
+A framework module could then hold more than its part of the spec: the handlers behind its commands, the adapters it can use, and perhaps screens. That may answer the first of the open questions below.
+
 ## Ideas for the generator
 
 - **Ports with adapters.** The document declares the port, such as sending mail. The generator makes the interface, and the project chooses the adapter: SMTP, a mail service, or a fake one for tests.

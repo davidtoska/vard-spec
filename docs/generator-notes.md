@@ -4,9 +4,11 @@ From a conversation on 2026-12-30. These are notes, not documentation. Nothing h
 
 ## Decided
 
-**The automatic `User` goes away.** Today `compile` adds a `User` with `name` and `email` when the service has none. That is an access rule nobody wrote, and at 1.0.0 it would be frozen. Without it, `MISSING_USER` from vard-format tells people to write their own or choose a module.
+**Nothing about users is automatic.** No user, role or sign-in may appear in a document without somebody choosing it. Ready-made users come into the spec through packages that the app mounts on purpose, see [modules](#modules-the-direction).
 
-The format still needs an entity named `User` in every document. Only the hidden default is removed.
+The first step is to remove the automatic `User`. Today `compile` adds one with `name` and `email` when the service has none. That is an access rule nobody wrote, and at 1.0.0 it would be frozen. Without it, `MISSING_USER` from vard-format says that something is missing, instead of vard-spec filling it in.
+
+The format still needs an entity named `User` in every document. An app that does not want a package can write its own.
 
 To do, before 1.0.0:
 
@@ -27,7 +29,7 @@ It lives in a repository of its own, see the [roadmap](roadmap.md).
 Ready-made parts, such as users, role assignment and an audit log, that can be used again from project to project.
 
 - **A module is a TypeScript function in an npm package.** It returns entities, views, commands and ports, and the app adds them to `defineService`. This works today. It was tried with users, a command that assigns a role, and a mail port.
-- **The app chooses its modules.** No role or user appears by itself.
+- **The app mounts its modules on purpose.** Installing a package changes nothing until the spec uses it.
 - **The format stays one finished document.** The generator, and the person who approves access, see everything in one place.
 - **Finished documents are not merged.** Both have a `User`, so they collide. In a simple merge the order decided which rules counted, and the result could be valid while showing `User` to everyone.
 - **A collision is always an error.** Groups in names help: `user.assignRole`.

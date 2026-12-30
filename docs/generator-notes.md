@@ -1,6 +1,6 @@
 # Notes: the generator and modules
 
-From a conversation on 2026-12-30. These are notes, not documentation. Nothing here is built yet, and only the first part is decided.
+From a conversation on 2026-12-30. These are notes, not documentation. Nothing here is built yet. The headings say what is decided, wanted or only an idea.
 
 ## Decided
 
@@ -23,6 +23,21 @@ To do, before 1.0.0:
 A deterministic generator that turns a finished vard/1 document into as much of a safe service as possible. The same document and the same version of the generator always give the same code, byte for byte.
 
 It lives in a repository of its own, see the [roadmap](roadmap.md).
+
+## Decided: a safe core
+
+The generated server is a deterministic core. No AI makes decisions inside it, and everything from outside is untrusted until it is checked.
+
+- **Everything goes through a declared door.** Callers come in through views, commands, options and files. The service goes out through ports and events.
+- **Ports are checked both ways.** What is sent must fit the `input` of the port, and what comes back must fit its `output`, before a handler sees it. A wrong answer stops the command.
+- **AI is outside, like any other service.** It can be reached through a port. If it acts by itself, it is a client with `actor_kind: "agent"`, with the same checks as everyone else and only what lists it.
+- **A valid answer is not a true answer.** The check finds the wrong form, not a wrong claim. What an AI suggests is therefore stored as a suggestion, and a person approves it where it matters.
+- **Slow calls stay out of the transaction.** An event starts the work, the port is called afterwards, and the result comes back through a command of its own. A slow or missing AI then never holds up the core.
+- **What leaves is visible.** The `input` of a port shows which data can be sent out, so it can be reviewed. Sensitive data needs a log of what was sent.
+
+Deterministic means that the generated code, the access rules and the checks are always the same. What an outside service answers is not, and handwritten handlers are only as predictable as they are written.
+
+**A gap in the format, to settle before 1.0.0:** chapter 3 of the standard does not say that port values must be checked, or what the answer is when they are wrong. The HTTP tests do not cover ports. A requirement added later would be new for every generator.
 
 ## Wanted: building in fixed steps
 
@@ -56,6 +71,20 @@ Ready-made parts, such as users, role assignment and an audit log, that can be u
 - **Upgrading a module is reviewed with `vard diff`**, like any other change.
 
 A helper such as `use(users)` can come in 1.x, after two or three real modules have shown what is needed.
+
+## Wanted: many small packages
+
+Small npm packages that each bring one feature. A package has two halves:
+
+| Half | Belongs to | Works with |
+|---|---|---|
+| The description: entities, views, commands, ports | vard-spec | Every generator |
+| The code: handlers and adapters | One target, such as Node.js | Every generator for that target that follows the same contract |
+
+- **The target needs a stable contract** for handlers and adapters. Packages are written against it, and not against what the generator makes inside.
+- **From outside, the language does not matter.** All servers speak the [HTTP protocol of vard/1](https://github.com/davidtoska/vard-format/blob/main/spec/4-http.md), so an interface or another application does not know if the server is written in JavaScript or Go.
+- **A feature can also be a service of its own** behind a port. Then it is not tied to a language.
+- **Few or no dependencies** in the packages.
 
 ## Idea: an application framework
 

@@ -57,7 +57,7 @@ An application is built in a controlled order, where each step has a finished re
 - **A change in the server is noticed.** If a view loses a field that a screen uses, the check of the interface fails before anything is generated.
 - **Simple screens can come before step 3.** Plain lists and forms can be made from the vard/1 document alone, which gives something to use early.
 
-The new format needs a name. It should wait until the first server runs, since using it will show what a screen needs.
+The working name of its language is [vard-ui-spec](#wanted-a-spec-language-for-interfaces). It should wait until the first server runs, since using it will show what a screen needs.
 
 ## Modules: the direction
 
@@ -97,6 +97,35 @@ A framework on top of vard-spec, with modules as a central part. It would be a r
 | The framework | Brings together modules, handlers and adapters, and runs the generator |
 
 A framework module could then hold more than its part of the spec: the handlers behind its commands, the adapters it can use, and perhaps screens. That may answer the first of the open questions below.
+
+## Wanted: a spec language for interfaces
+
+A language for describing user interfaces, made the same way as the one for servers. The working name is **vard-ui-spec**.
+
+| | Server | Interface |
+|---|---|---|
+| The language people write | vard-spec | vard-ui-spec |
+| The document it gives | vard/1, defined in vard-format | A format of its own, for example vard-ui/1 |
+| What it builds on | Nothing | One vard/1 document |
+| Targets | Node.js with SQLite first | Plain JavaScript in the browser first |
+
+It could look like this. It is only a sketch, to have something to discuss:
+
+```ts
+export default defineInterface(service, {
+  screens: [
+    screen("tasks", {
+      title: "Tasks",
+      show: list("task.list", { columns: ["title", "status"], open: "task" }),
+      actions: [form("task.create", { label: "New task" })],
+    }),
+  ],
+});
+```
+
+- `"task.list"` and `"task.create"` come from the server document, so the editor can suggest them and find a wrong name.
+- A form gets its fields, types and limits from the input of the command. Only labels and order are written here.
+- More targets can come later, from the same document. Elm is one idea, since it is strict and predictable like the rest. A2UI is another.
 
 ## Idea: the interface format, inspired by A2UI
 

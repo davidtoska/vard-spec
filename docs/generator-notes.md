@@ -98,6 +98,28 @@ A framework on top of vard-spec, with modules as a central part. It would be a r
 
 A framework module could then hold more than its part of the spec: the handlers behind its commands, the adapters it can use, and perhaps screens. That may answer the first of the open questions below.
 
+## Idea: the interface format, inspired by A2UI
+
+[A2UI](https://a2ui.org/specification/v1.0-a2ui/) is an open protocol from Google, where an AI agent describes an interface as JSON and the client draws it. It is made for agents that send screens while they run, and does not know vard/1. Some of its ideas fit here:
+
+- **A closed catalog of components.** The format can only use what is in it, and never contains code.
+- **A flat list of components with ids**, which refer to each other, instead of deep nesting. That is easier to compare, and easier for an AI to write.
+- **Structure and data are kept apart.** Components are bound to data, here to views.
+- **Actions have names, and are not code.** Here they are commands.
+
+This also gives AI a safe place in the building of an application. It writes the interface document and not free code, the validator rejects a view or command that does not exist, and the generator makes the same screens from it every time.
+
+The interface format should be the contract, and stay independent of A2UI. A2UI could later be one of the things that are generated from it.
+
+## Idea: ask for my capabilities
+
+After signing in, an interface can ask which views and commands the caller may use, and hide the menus and buttons that would only give an error.
+
+- **It is only a hint.** The server still checks every request.
+- **It cannot know about single rows.** The rule *never allowed* in chapter 2 of the standard already says who can be turned away without looking at a row. The answer would be "never" or "perhaps", and the row decides the rest.
+- **It only tells the caller about themselves**, and never names what their client is not listed for.
+- **It is not in vard/1 today.** It can be a new address in 1.x, or something the target adds first. In vard/1 every interface could use it, whatever made the server.
+
 ## Idea: the first target
 
 A *target* is what the generator makes from a document. The first could be Node.js with SQLite, with almost no dependencies.

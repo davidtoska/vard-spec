@@ -24,6 +24,26 @@ A deterministic generator that turns a finished vard/1 document into as much of 
 
 It lives in a repository of its own, see the [roadmap](roadmap.md).
 
+## Wanted: building in fixed steps
+
+An application is built in a controlled order, where each step has a finished result that can be checked before the next one starts.
+
+| Step | Result | Checked by |
+|---|---|---|
+| 1. Describe the server | A vard/1 document | The validator, and `vard diff` for changes in access |
+| 2. Generate the server | A running service, with handlers written by hand | The conformance tests, and tests of the handlers |
+| 3. Describe the user interface | A document in a new format, with a spec language of its own | A validator that also reads the vard/1 document |
+| 4. Generate the user interface | Screens that call the service | Tests in a browser |
+
+- **The dependency goes one way.** The interface format builds on the vard/1 document, and only uses its views, commands and options by name. vard/1 knows nothing about it, and can be frozen.
+- **It depends on the document, not on the generated code.** Any server that follows vard/1 then works, whatever made it.
+- **It holds what vard/1 leaves out:** labels, languages, order, layout, and the way from one screen to the next.
+- **It has no access rules.** The server decides, so a mistake in a screen can never open something that is closed.
+- **A change in the server is noticed.** If a view loses a field that a screen uses, the check of the interface fails before anything is generated.
+- **Simple screens can come before step 3.** Plain lists and forms can be made from the vard/1 document alone, which gives something to use early.
+
+The new format needs a name. It should wait until the first server runs, since using it will show what a screen needs.
+
 ## Modules: the direction
 
 Ready-made parts, such as users, role assignment and an audit log, that can be used again from project to project.
@@ -88,4 +108,4 @@ Open: may the generator make an empty handler file the first time, and then leav
 - Roles are fixed in the document. Assigning them is data, and the sign-in must read it. Where does that belong?
 - How does an app add a relation or a field to an entity from a module? A field works today when the module takes it as an argument.
 - Does a form know what a reference in an input points to? Today `f.ref()` in an input becomes a plain `uuid` in the document.
-- Does the generator make the screens, or does a package of its own?
+- Can a module bring its own screens to the interface format, as it brings entities to the spec?

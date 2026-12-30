@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { type Diagnostic, type VardDocument, validate } from "vard-format";
@@ -18,8 +17,8 @@ const HELP = `vard: write a vard/1 backend in TypeScript
       Checks a document against the standard.
 
   vard diff <old.json> <new.json> [--fail-on review,breaking,data] [--json]
-  vard diff --base <git ref> [vard.json] [the same options]
       Shows what a change means: who can do more, what breaks, what happens to data.
+      Use - as one of the files to read it from what is piped in.
 
 Exit codes: 0 = fine, 1 = a check failed, 2 = wrong use or a file that cannot be read.
 `;
@@ -33,31 +32,23 @@ const print = (d: Diagnostic) => `${d.severity} ${d.code} ${d.path || "/"}\n  ${
 
 function parse(text: string, name: string): unknown {
   try {
-    return JSON.parse(text);
+    // Some shells put a byte order mark first.
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (err) {
     throw new UsageError(`${name} is not JSON: ${message(err)}`);
   }
 }
-function read(path: string): string {
+function read(path: string | 0): string {
   try {
     return readFileSync(path, "utf8");
   } catch (err) {
-    throw new UsageError(`Cannot read ${path}: ${message(err)}`);
+    throw new UsageError(`Cannot read ${path || "the input"}: ${message(err)}`);
   }
 }
-/** Where the file was at a commit, branch or tag. */
-function readFromGit(ref: string, path: string): string {
-  if (ref.startsWith("-")) throw new UsageError(`"${ref}" is not a git ref.`);
-  try {
-    return execFileSync("git", ["show", `${ref}:./${basename(path)}`], {
-      cwd: dirname(resolve(path)),
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    throw new UsageError(`Cannot read ${path} at ${ref}: ${message(err)}`);
-  }
+/** A document from a file, or from what is piped in when the name is "-". */
+function readDocument(path: string): unknown {
+  const [text, name] = path === "-" ? [read(0), "The input"] : [read(path), path];
+  return parse(text, name);
 }
 function valid(doc: unknown, name: string): VardDocument {
   const { errors } = validate(doc);
@@ -104,7 +95,7 @@ function check(args: string[]): number {
   });
   only(positionals, 1);
   const path = positionals[0] ?? "vard.json";
-  const result = validate(parse(read(path), path));
+  const result = validate(readDocument(path));
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
     for (const d of [...result.errors, ...result.warnings]) console.log(print(d));
@@ -118,7 +109,6 @@ function compareFiles(args: string[]): number {
     args,
     allowPositionals: true,
     options: {
-      base: { type: "string" },
       "fail-on": { type: "string", default: "" },
       json: { type: "boolean" },
     },
@@ -127,21 +117,13 @@ function compareFiles(args: string[]): number {
   const wrong = failOn.find((level) => !LEVELS.includes(level as Level));
   if (wrong) throw new UsageError(`--fail-on takes ${LEVELS.join(", ")}, not "${wrong}".`);
 
-  let texts: [string, string];
-  if (values.base !== undefined) {
-    only(positionals, 1);
-    const path = positionals[0] ?? "vard.json";
-    texts = [readFromGit(values.base, path), read(path)];
-  } else {
-    only(positionals, 2);
-    if (positionals.length < 2) throw new UsageError("Give two files, or --base <git ref>.");
-    texts = [read(positionals[0]!), read(positionals[1]!)];
-  }
-  const [before, after] = texts.map((text, i) => {
-    const name = i === 0 ? "The old document" : "The new document";
-    return valid(parse(text, name), name);
-  });
-  const changes = diff(before!, after!);
+  only(positionals, 2);
+  const [oldPath, newPath] = positionals;
+  if (!oldPath || !newPath) throw new UsageError("Give the old document and the new one.");
+  if (oldPath === "-" && newPath === "-") throw new UsageError("Only one of them can be piped in.");
+  const before = valid(readDocument(oldPath), "The old document");
+  const after = valid(readDocument(newPath), "The new document");
+  const changes = diff(before, after);
   if (values.json) console.log(JSON.stringify({ changes }, null, 2));
   else printChanges(changes);
   return changes.some((c) => failOn.includes(c.level)) ? 1 : 0;

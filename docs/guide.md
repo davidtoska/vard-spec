@@ -118,7 +118,15 @@ A view, command or choice set without `clients` can be used by the clients with 
 
 ## Reviewing changes
 
-`vard diff` sorts changes into four levels:
+`vard diff old.json new.json` compares two documents. It does not care where they come from. `-` reads one of them from what is piped in:
+
+```sh
+git show main:vard.json | vard diff - vard.json
+```
+
+Windows PowerShell 5.1 changes letters such as `ø` when it pipes text. Use PowerShell 7.4 or newer, or save the old document to a file with another tool.
+
+The changes are sorted into four levels:
 
 | Level | Meaning |
 |---|---|

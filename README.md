@@ -50,15 +50,15 @@ Employees see their own salary, but this command can only change the phone numbe
 |---|---|
 | `vard build service.vard.ts` | Writes `vard.json`. With `--check` it only fails if the file is not up to date |
 | `vard check vard.json` | Checks a document against the standard |
-| `vard diff --base main` | Shows what your change means, compared with a git branch. See [all the codes](docs/diff.md) |
+| `vard diff old.json new.json` | Shows what the difference between two documents means. See [all the codes](docs/diff.md) |
 
 Inside a project that has the package, run them with `npx vard` or `pnpm vard`. Without installing, the package must be named, because it is called something else than the command: `npx -p vard-spec vard build`. That will work once the package is on npm.
 
-Commit both the spec and `vard.json`. In CI, stop a change that gives someone more access until a person has approved it:
+Commit both the spec and `vard.json`. In CI, stop a change that gives someone more access until a person has approved it. `-` reads one of the documents from what is piped in, here the one on the main branch:
 
 ```sh
 vard build --check
-vard diff --base origin/main --fail-on review
+git show origin/main:vard.json | vard diff - vard.json --fail-on review
 ```
 
 ## Development

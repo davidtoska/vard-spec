@@ -17,6 +17,7 @@ Short reasons for choices that are easy to question, so that they are not made a
 
 - **When in doubt, ask a person.** A false alarm costs a minute. A change to access that looked safe can cost much more. Everything without a code of its own is reported as `review`.
 - **Unknown counts differently in `permit` and `forbid`.** An unknown `permit` does not let anyone through, but an unknown `forbid` stops them. The comparison therefore has two modes, and is tested against thousands of random policies.
+- **It compares two documents, and knows nothing about git.** Only the user knows where the old one is.
 - **A new command is always `review`**, since nobody has approved it before.
 - **A renamed field is not recognised.** It looks like one that is removed and one that is new. A guess could hide that a closed field was opened under a new name.
 

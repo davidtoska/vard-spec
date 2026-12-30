@@ -57,6 +57,23 @@ A *target* is what the generator makes from a document. The first could be Node.
 - **The addresses are given by the format:** one for each view and one for each command, such as `/views/task.list` and `/commands/task.create`. In addition come fixed ones for options and files.
 - **The target adds what the format leaves out**, such as sign-in and a health check.
 
+## Wanted: a generation gap
+
+Generated code and handwritten code live in separate files, so that everything generated can be made again at any time without losing work.
+
+| Generated, never edited by hand | Handwritten, never overwritten |
+|---|---|
+| Types for entities, views and commands | The body of each handler |
+| Checks of input, access, versions and idempotency | Adapters for ports |
+| The signature of each handler | Sign-in, unless a package brings it |
+
+- **A handler is one function.** It gets input that is already checked, the caller, and a limited access to the data.
+- **The access is limited to what the command declares.** The handler does not get the database itself, since it could then get around `writes`. The types show the limits in the editor, and the running service checks them too.
+- **The types are the link between the two sides.** When the document changes, the handlers that no longer fit give type errors.
+- **A missing handler stops the service from starting**, with a message that names the command.
+
+Open: may the generator make an empty handler file the first time, and then leave it alone?
+
 ## Ideas for the generator
 
 - **Ports with adapters.** The document declares the port, such as sending mail. The generator makes the interface, and the project chooses the adapter: SMTP, a mail service, or a fake one for tests.

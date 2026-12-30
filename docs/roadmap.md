@@ -1,6 +1,6 @@
 # Roadmap
 
-This repository is kept [stable](stability.md). It gets fixes, better messages and support for newer versions of vard-format. Before 1.0.0 it needs a frozen format and a real application.
+This repository is kept [stable](stability.md). It gets fixes, better messages and support for newer versions of vard-format. Before 1.0.0 it needs a format that is ready to be frozen, and a real application.
 
 Everything else is tried in a repository for experiments first:
 

@@ -62,6 +62,12 @@ test("the code in the documentation works", async () => {
   await load("guide.ts");
 });
 
+test("the version is the same as the format's", () => {
+  const { version, dependencies } = JSON.parse(read("package.json"));
+  assert.equal(JSON.parse(read("node_modules/vard-format/package.json")).version, version);
+  assert.ok(dependencies["vard-format"].endsWith(version), dependencies["vard-format"]);
+});
+
 test("links in the documentation lead somewhere", () => {
   const docs = readdirSync(join(root, "docs")).map((file) => `docs/${file}`);
   for (const from of ["README.md", "CHANGELOG.md", "AGENTS.md", ...docs]) {

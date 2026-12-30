@@ -15,12 +15,12 @@ The TypeScript language for writing [vard/1](https://github.com/davidtoska/vard-
 
 ## Working here
 
-- Run `pnpm check` before you finish.
+- Work directly on `main`, without other branches. Never push a commit that fails `pnpm check`.
+- The version is always the same as in vard-format, and both are released together. See `docs/releasing.md`.
 - When in doubt, `diff` reports `review`. Never make a change to access look safe because it is hard to analyse.
 - A new shortcut must give a document that a person can review. Do not hide who gets access.
 - `examples/tasks/vard.json` is generated. Run `pnpm example`.
 - A new change code in `src/diff.ts` must be explained in `docs/diff.md`.
-- To use a newer format, change the tag of `vard-format` in `package.json` and run `pnpm install`.
 
 ## Needs a person's approval
 

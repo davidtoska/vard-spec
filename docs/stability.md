@@ -22,6 +22,8 @@ You cannot rely on the wording of messages, on files inside `dist`, or on `def`,
 | New functions, options, change codes, and support for a newer vard-format 1.x | minor |
 | Something is removed or renamed, or a spec gives a document that means something else | major |
 
+vard-spec and vard-format always have the same version, so a new number may come without changes here. The changelog then says so.
+
 Two exceptions:
 
 - A fix that closes a security hole may come in a patch, even if it changes something above. The changelog then says so under its own heading.
@@ -31,7 +33,7 @@ Before 1.0.0, a minor version may break things. Every such change is in the [cha
 
 ## Before 1.0.0
 
-1. vard-format 1.0.0 is published, and this package depends on that version from npm.
+1. vard-format is ready to be frozen. Both become 1.0.0 together.
 2. A real application has been written in the language, without a need to change it.
 
 ## Changing something that is locked

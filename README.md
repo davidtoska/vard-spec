@@ -6,7 +6,7 @@ The format itself lives in [vard-format](https://github.com/davidtoska/vard-form
 
 > **The goal is to freeze this repository.** At 1.0.0 the language, the `vard` command and everything in [`api.txt`](api.txt) are locked. After that there are only corrections, and additions that break nothing. A spec written then will give the same document for all of 1.x. See [stability](docs/stability.md).
 >
-> **Status: 0.1.0, a draft.** It builds on vard-format 0.1.0, and cannot be frozen before the format is. There is no generator for vard/1 yet, so a document cannot be run as a server.
+> **Status: 0.1.0, a draft.** It always has the same version as vard-format, and both are frozen together. There is no generator for vard/1 yet, so a document cannot be run as a server.
 
 ## Where to start
 

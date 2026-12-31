@@ -223,3 +223,27 @@ test("every change says what it means", () => {
   for (const [app, edit, expected] of cases)
     assert.deepEqual(changed(app, edit), expected, edit.toString());
 });
+
+test("a changed rule says what went in and out, and does not guess the direction", () => {
+  const messages = (edit: Edit) => {
+    const after = structuredClone(docs.staff);
+    edit(after);
+    return diff(docs.staff, after).map((c) => c.message);
+  };
+  const access = (d: any) => d.commands["employee.changeSalary"].access;
+  // Another role: some get in and others do not, so nothing is said about more or fewer.
+  const [unclear] = messages((d) => {
+    access(d).permit[0].right.lit = "employee";
+  });
+  assert.match(unclear!, /^The rule is different\. .* cannot tell/);
+  assert.match(unclear!, /\npermit, removed: actor\.role = "hr"\npermit, added: actor\.role = /);
+  assert.doesNotMatch(unclear!, /[{}]/);
+  const [wider] = messages((d) => {
+    access(d).forbid = [];
+  });
+  assert.match(wider!, /^More may get through\..*\nforbid, removed: target\.user_id = actor\.id$/);
+  const [narrower] = messages((d) => {
+    access(d).forbid.push({ op: "is_null", arg: { var: "target.title" } });
+  });
+  assert.equal(narrower, "Fewer get through.\nforbid, added: target.title is null");
+});

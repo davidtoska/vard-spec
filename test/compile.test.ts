@@ -111,6 +111,34 @@ test("mistakes in the spec are explained", () => {
   );
 });
 
+test("forbid.owner() does not forbid everyone on a row without a creator", () => {
+  const own = { op: "eq", left: { var: "row.created_by_id" }, right: { var: "actor.id" } };
+  const filled = { op: "not", arg: { op: "is_null", arg: { var: "row.created_by_id" } } };
+  const rule = (row: any) =>
+    service({ entities: [entity("Note", { ...Note.def, visibility: { row, open: ["text"] } })] });
+  const doc = compile(rule({ permit: allow.authenticated(), forbid: forbid.owner() }));
+  assert.deepEqual(doc.entities.Note.visibility.row.forbid, [{ op: "and", args: [filled, own] }]);
+  assert.deepEqual(validate(doc).warnings, []);
+  // allow.owner() is as before: an unknown permit does not permit.
+  assert.deepEqual(compile(rule(allow.owner())).entities.Note.visibility.row.permit, [own]);
+
+  // Another field is compared as it is. If it can be null, the standard warns.
+  const Loan = entity("Loan", {
+    fields: { holder_id: f.ref("User").nullable() },
+    visibility: {
+      row: { permit: allow.authenticated(), forbid: forbid.owner("holder_id") },
+    },
+  });
+  const loans = compile(service({ entities: [Note, Loan] }));
+  assert.deepEqual(loans.entities.Loan.visibility.row.forbid, [
+    { op: "eq", left: { var: "row.holder_id" }, right: { var: "actor.id" } },
+  ]);
+  assert.deepEqual(
+    validate(loans).warnings.map((w) => w.code),
+    ["NULLABLE_IN_FORBID"],
+  );
+});
+
 test("a text that looks like a variable can still be a value", () => {
   assert.deepEqual(e.eq("row.text", e.lit("row.text")), {
     op: "eq",

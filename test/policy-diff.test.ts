@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Condition, e } from "../src/conditions.ts";
 import type { Policy } from "../src/policy.ts";
-import { comparePolicies } from "../src/policy-diff.ts";
+import { comparePolicies, showCondition, showPolicyChange } from "../src/policy-diff.ts";
 
 const policy = (permit: Condition[], forbid: Condition[] = []): Policy => ({ permit, forbid });
 const hr = e.eq("actor.role", "hr");
@@ -22,6 +22,7 @@ test("the usual changes", () => {
     [policy([hr]), policy([hr], [owner]), "narrower"],
     [policy([hr]), policy([e.in("actor.role", ["hr", "boss"])]), "wider"],
     [policy([e.in("actor.role", ["hr", "boss"])]), policy([hr]), "narrower"],
+    [policy([hr]), policy([owner]), "unclear"],
   ];
   for (const [before, after, expected] of cases) {
     assert.equal(comparePolicies(before, after), expected, JSON.stringify([before, after]));
@@ -118,6 +119,29 @@ test("a policy that lets more through is never called the same or narrower", () 
     const lost = WORLDS.some((w) => passes(a, w) && !passes(b, w));
     if (result === "same") assert.ok(!gained && !lost, JSON.stringify([a, b]));
     if (result === "narrower") assert.ok(!gained, JSON.stringify([a, b]));
+    if (result === "wider") assert.ok(!lost, JSON.stringify([a, b]));
   }
-  for (const outcome of ["same", "narrower", "wider", "public"]) assert.ok(seen[outcome]! > 500);
+  for (const outcome of ["same", "narrower", "wider", "public", "unclear"]) {
+    assert.ok(seen[outcome]! > 500, outcome);
+  }
+});
+
+test("a condition is shown as a line to read, and a policy as what went in and out", () => {
+  const inProject = e.exists("row.project", "p", (p) =>
+    e.or(e.eq(p.owner_id, "actor.id"), e.not(e.in(p.status, ["closed", "old"]))),
+  );
+  assert.equal(
+    showCondition(e.and(e.notNull("row.owner_id"), inProject)),
+    'row.owner_id is not null and exists row.project as p where (p.owner_id = actor.id or not p.status in ["closed","old"])',
+  );
+  assert.equal(showCondition(e.always()), "always");
+  assert.equal(showCondition(e.isNull("param.q")), "param.q is null");
+  assert.equal(
+    showPolicyChange(policy([hr, owner], [signedIn]), policy([owner, e.or(hr, signedIn)])),
+    [
+      'permit, removed: actor.role = "hr"',
+      'permit, added: actor.role = "hr" or actor.id is not null',
+      "forbid, removed: actor.id is not null",
+    ].join("\n"),
+  );
 });

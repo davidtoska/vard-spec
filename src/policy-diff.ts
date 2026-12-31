@@ -56,9 +56,12 @@ function implies(a: Node, b: Node, mode: "true" | "possible"): boolean {
 const covered = (list: Node[], by: Node[], mode: "true" | "possible") =>
   list.every((c) => implies(c, { op: "or", args: by }, mode));
 
-export type PolicyChange = "same" | "narrower" | "wider" | "public";
+export type PolicyChange = "same" | "narrower" | "wider" | "public" | "unclear";
 
-/** Compares who a policy lets through. "wider" also means that it could not be proven narrower. */
+/**
+ * Compares who a policy lets through. "wider" means that everyone who got through before still
+ * does. "unclear" means that neither direction could be proven, so a person must read the rule.
+ */
 export function comparePolicies(before: Policy, after: Policy): PolicyChange {
   const [old, now] = [normalize(before), normalize(after)];
   const notWider =
@@ -67,5 +70,51 @@ export function comparePolicies(before: Policy, after: Policy): PolicyChange {
     covered(old.permit, now.permit, "true") && covered(now.forbid, old.forbid, "possible");
   if (notWider) return notNarrower ? "same" : "narrower";
   const isPublic = (list: Node[]) => list.some((c) => c.lit === true);
-  return isPublic(now.permit) && !isPublic(old.permit) ? "public" : "wider";
+  if (isPublic(now.permit) && !isPublic(old.permit)) return "public";
+  return notNarrower ? "wider" : "unclear";
+}
+
+const SIGNS: Record<string, string> = {
+  eq: "=",
+  neq: "!=",
+  lt: "<",
+  lte: "<=",
+  gt: ">",
+  gte: ">=",
+  in: "in",
+  contains: "contains",
+  starts_with: "starts with",
+};
+const operand = (o: Node): string => o?.var ?? JSON.stringify(o?.lit);
+
+/** A condition as one line that a person can read: `row.owner_id = actor.id and row.open = true`. */
+export function showCondition(c: any, inner = false): string {
+  if (typeof c !== "object" || c === null) return JSON.stringify(c) ?? "nothing";
+  if (c.lit === true) return "always";
+  if (c.lit === false) return "never";
+  if ((c.op === "and" || c.op === "or") && Array.isArray(c.args)) {
+    const text = c.args.map((a: Node) => showCondition(a, true)).join(` ${c.op} `);
+    return inner ? `(${text})` : text;
+  }
+  if (c.op === "is_null") return `${operand(c.arg)} is null`;
+  if (c.op === "not" && c.arg?.op === "is_null") return `${operand(c.arg.arg)} is not null`;
+  if (c.op === "not") return `not ${showCondition(c.arg, true)}`;
+  if (c.op === "exists") {
+    return `exists ${c.root}.${c.relation} as ${c.alias} where ${showCondition(c.where, true)}`;
+  }
+  const sign = SIGNS[c.op];
+  return sign ? `${operand(c.left)} ${sign} ${operand(c.right)}` : JSON.stringify(c);
+}
+
+/** What was taken out of a policy and what was put in, one line for each condition. */
+export function showPolicyChange(before: Policy, after: Policy): string {
+  const lines: string[] = [];
+  for (const part of ["permit", "forbid"] as const) {
+    const [old, now] = [before[part] ?? [], after[part] ?? []];
+    const only = (list: unknown[], other: unknown[]) =>
+      list.filter((c) => !other.some((o) => sameCondition(c, o)));
+    for (const c of only(old, now)) lines.push(`${part}, removed: ${showCondition(c)}`);
+    for (const c of only(now, old)) lines.push(`${part}, added: ${showCondition(c)}`);
+  }
+  return lines.join("\n");
 }

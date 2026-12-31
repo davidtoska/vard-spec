@@ -1,5 +1,5 @@
 import { compareDecimals, type VardDocument } from "vard-format";
-import { comparePolicies, sameCondition } from "./policy-diff.ts";
+import { comparePolicies, sameCondition, showCondition, showPolicyChange } from "./policy-diff.ts";
 
 /** Explained in docs/diff.md. */
 export const CHANGE_CODES = [
@@ -96,6 +96,7 @@ const at = (path: string, key: string) =>
   `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 const same = (a: unknown, b: unknown) => sameCondition(a ?? null, b ?? null);
 const show = (value: unknown) => (value === undefined ? "nothing" : JSON.stringify(value));
+const filter = (where: unknown) => (where === undefined ? "no filter" : showCondition(where));
 
 /** Compares two valid documents. */
 export function diff(before: VardDocument, after: VardDocument): Change[] {
@@ -155,18 +156,31 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
 
   const policy = (path: string, old: any, now: any) => {
     const result = comparePolicies(old, now);
-    const detail = `Was ${show(old)}, is now ${show(now)}.`;
     if (result === "same") return;
+    const detail = `\n${showPolicyChange(old, now)}`;
     if (result === "narrower")
-      report("info", "ACCESS_NARROWED", path, `Fewer get through. ${detail}`);
+      report("info", "ACCESS_NARROWED", path, `Fewer get through.${detail}`);
     else if (result === "public")
       report(
         "review",
         "PUBLIC_ACCESS",
         path,
-        `Open to everyone, also without signing in. ${detail}`,
+        `Open to everyone, also without signing in.${detail}`,
       );
-    else report("review", "ACCESS_WIDENED", path, `More may get through. ${detail}`);
+    else if (result === "wider")
+      report(
+        "review",
+        "ACCESS_WIDENED",
+        path,
+        `More may get through. Everyone who got through before still does.${detail}`,
+      );
+    else
+      report(
+        "review",
+        "ACCESS_WIDENED",
+        path,
+        `The rule is different. It may let fewer through or more: vard diff cannot tell, so read it.${detail}`,
+      );
   };
   const clients = (path: string, old: string[], now: string[]) =>
     list("", old, now, {
@@ -524,7 +538,12 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
         removed: (_, q) => report("info", "INVARIANT_REMOVED", q, "No longer enforced."),
         both: (x, y, q) => {
           if (!same(x, y))
-            report("data", "INVARIANT_CHANGED", q, `Was ${show(x)}, is now ${show(y)}.`);
+            report(
+              "data",
+              "INVARIANT_CHANGED",
+              q,
+              `Was: ${showCondition(x)}\nIs now: ${showCondition(y)}`,
+            );
         },
       });
       visibility(at(p, "visibility"), a, b);
@@ -558,7 +577,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
         exposed ? "review" : "info",
         "FILTER_CHANGED",
         at(path, "where"),
-        `Other rows may be returned, but only those the caller may see. Was ${show(old.where)}, is now ${show(now.where)}.`,
+        `Other rows may be returned, but only those the caller may see.\nWas: ${filter(old.where)}\nIs now: ${filter(now.where)}`,
       );
     }
     each(at(path, "include"), old.include, now.include, {

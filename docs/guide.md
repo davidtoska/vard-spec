@@ -27,6 +27,22 @@ On an entity, `f.ref()` and `f.choice()` need a name that ends in `_id`, and giv
 
 Fields can be reused with their limits, for example in a command: `title: Task.fields.title`. What only matters for storage, such as `.unique()`, does not follow along. `.nullable()` and `.default()` do.
 
+## Enums and choice sets
+
+```ts
+const Priority = enumType("Priority", ["low", "high"], { description: "How much it matters." });
+const label = choiceSet("label", { managed_by_roles: ["admin"] });
+
+entity("Ticket", {
+  fields: { priority: f.enum(Priority), label_id: f.choice(label) },
+  visibility: { row: allow.authenticated(), open: ["priority", "label_id"] },
+});
+```
+
+An enum has fixed values, and code can depend on them. A choice set is a list of options that those with a role in `managed_by_roles` change while the service runs. It may also have a `description`, and `clients` as described under [clients](#clients).
+
+List them in `defineService`, under `types` and `choice_sets`.
+
 ## Entities
 
 ```ts
@@ -43,7 +59,17 @@ const Project = entity("Project", {
 });
 ```
 
-`id`, `created_at`, `updated_at`, `version` and `created_by_id` are always there. A field that is in neither `open` nor `fields` is hidden from everyone.
+| Key | Meaning |
+|---|---|
+| `description` | Text for people |
+| `track_creator` | `false` leaves out `created_by_id` |
+| `fields` | The fields |
+| `relations` | Lists of rows that refer to this one: `hasMany("Task", "project_id")` |
+| `indexes` | Hints about speed. With `unique: true`, a rule |
+| `invariants` | Named conditions that every stored row must fit |
+| `visibility` | Who may read rows and fields. It must be there |
+
+`id`, `created_at`, `updated_at`, `version` and `created_by_id` are always there. A field that is in neither `open` nor `fields` is hidden from everyone. This also holds for the fields that are always there, except `id`. See [system fields are hidden](#system-fields-are-hidden-until-you-open-them).
 
 A service without a `User` gets one with `name`, open to everyone who is signed in, and `email`, which only the user can see. Write your own `entity("User", ...)` to change that.
 
@@ -68,7 +94,14 @@ access: { permit: allow.role("hr"), forbid: forbid.owner("user_id") } // not you
 
 In visibility, the rules look at the row. In a command, they look at its target.
 
-A `forbid` that meets a value that is `null` forbids. `vard build` warns about it.
+A `forbid` that meets a value that is `null` forbids. `vard build` warns about it. `created_by_id` is `null` when the row was made by someone who was not signed in, so `forbid.owner()` without a field name writes the check for you: the field is not `null`, and holds the caller's id. With a field name it only compares, and you write the check yourself if the field can be `null`:
+
+```ts
+access: {
+  permit: allow.authenticated(),
+  forbid: forbid.where(e.and(e.notNull("target.assignee_id"), e.eq("target.assignee_id", "actor.id"))),
+}
+```
 
 ## Conditions
 
@@ -80,7 +113,9 @@ e.exists("row.project", "p", (p) => e.eq(p.owner_id, "actor.id"));
 
 The operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `in`, `contains`, `startsWith`, `isNull`, `notNull`, `and`, `or`, `not` and `exists`.
 
-A text such as `"row.status"` or `"actor.id"` is a variable, and any other text is a value. If a value looks like a variable, write `e.lit("row.status")`.
+A text such as `"row.status"` or `"actor.id"` is a variable, and any other text is a value. If a value looks like a variable, write `e.lit("row.status")`. `e.var("row.status")` says that it is a variable, for a name that is built in code.
+
+`e.always()` is a condition that is always true. `e.given` is shown under [views](#views).
 
 ## Views
 
@@ -95,7 +130,39 @@ view("task.list", {
 });
 ```
 
-Every condition in `where` must hold. `e.given` makes a filter count only when the caller sends the param.
+| Key | Meaning |
+|---|---|
+| `description` | Text for people |
+| `from` | The entity |
+| `clients` | Who may use it, see [clients](#clients) |
+| `params` | Values the caller can send |
+| `where` | One condition, or a list where all must hold |
+| `fields` | The fields to return |
+| `include` | Related rows to return, by relation name |
+| `sort_by` | The fields the caller may sort by |
+| `count` | `true` lets callers ask for the number of rows |
+| `default_limit`, `max_limit` | Rows per page. 25 and 100 when left out |
+
+`e.given` makes a filter count only when the caller sends the param.
+
+An include has `fields`, and may have `where` and an `include` of its own. For a relation made with `hasMany` it may also have a fixed order and a largest number of rows, 50 when left out:
+
+```ts
+view("project.list", {
+  from: "Project",
+  fields: ["name"],
+  include: {
+    tasks: {
+      fields: ["title"],
+      where: e.eq("row.status", "todo"),
+      sort_by: [{ field: "due_on", dir: "desc" }],
+      limit: 5,
+    },
+  },
+});
+```
+
+In the `where` of an include, `row` is the related row.
 
 A view has no access rules, and `where` is not a lock. Put what people must not see in the entity's `visibility`.
 
@@ -110,11 +177,179 @@ command("task.setStatus", {
 });
 ```
 
-`writes` lists everything the handler may change: `write.create(Task, "title")`, `write.update(Task, "status")` and `write.delete(Task)`. `input`, `output`, `errors`, `reads`, `writes` and `emits` may be left out when they are empty, and `idempotency` is `"optional"` unless you say otherwise.
+| Key | Meaning |
+|---|---|
+| `description` | Text for people |
+| `access` | Who may run it. It must be there |
+| `clients` | Who may use it, see [clients](#clients) |
+| `idempotency` | `"none"`, `"optional"` or `"required"`. `"optional"` when left out |
+| `input`, `output` | Fields |
+| `errors` | The command's own error codes, each with a status from 400 to 499: `{ TaskClosed: 409 }` |
+| `target` | The row the command is about |
+| `reads` | Entities the handler may read, besides those it writes and the target |
+| `writes` | Everything the handler may change |
+| `emits` | Events the handler may emit |
+| `uses_ports` | Ports the handler may call |
+
+`writes` is a list of `write.create(Task, "title")`, `write.update(Task, "status")` and `write.delete(Task)`. `input`, `output`, `errors`, `reads`, `writes`, `emits` and `uses_ports` may be left out when they are empty.
+
+| Key in `target` | Meaning |
+|---|---|
+| `entity` | The entity of the row |
+| `by` | The input that finds the row |
+| `field` | The field it is compared with. `id` when left out, or another unique field |
+| `check_version` | `true` adds the required input `expected_version` |
+| `allow_hidden` | `true` lets the caller act on a row they cannot read. `access` alone then decides |
+
+## Events and ports
+
+An event is something a command can announce. A port is an outside service that a handler can call.
+
+```ts
+const TaskDone = event("TaskDone", { payload: { task_id: f.uuid() } });
+const Mail = port("Mail", {
+  methods: { sendMail: { input: { to: f.email(), text: f.string() }, output: {} } },
+});
+
+command("task.finish", {
+  access: allow.owner("assignee_id"),
+  input: { task_id: f.ref(Task) },
+  target: { entity: Task, by: "task_id" },
+  writes: [write.update(Task, "status")],
+  emits: [TaskDone],
+  uses_ports: [Mail],
+});
+```
+
+Both may have a `description`, and so may each method of a port. List them in `defineService`, under `events` and `ports`.
+
+## The service
+
+```ts
+const service = defineService({
+  service: { id: "tasks", name: "Tasks", version: "1.0.0" },
+  clients: { web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true } },
+  roles: ["member", "admin"],
+  types: [Status],
+  choice_sets: [category],
+  entities: [Task],
+  views: [view("task.all", { from: Task, fields: ["title"] })],
+  commands: [],
+  extensions: { my_tool: { color: "blue" } },
+});
+
+const doc = compile(service);
+const changes = diff(doc, compile({ ...service, roles: ["member", "admin", "guest"] }));
+```
+
+`types`, `choice_sets`, `events`, `ports` and `extensions` may be left out. `extensions` has one key for each tool that keeps data of its own in the document. It never changes how the service behaves.
+
+`compile` gives the document as `vard build` writes it, without checking it. Check it with `validate` from vard-format. `diff` compares two documents that are valid, and gives the same changes as `vard diff --json`.
 
 ## Clients
 
 A view, command or choice set without `clients` can be used by the clients with `default_exposed: true`. Only clients for people can have it. AI agents, services and anonymous callers must be listed every time, so none of them gets access because somebody forgot.
+
+## Things that are easy to get wrong
+
+### A child does not follow its parent
+
+A task is not hidden because its project is. Every entity has its own `visibility`, and nothing is passed on. This rule looks as if it passes it on, but it lets everyone in, also callers who are not signed in:
+
+```ts
+entity("Task", {
+  fields: { project_id: f.ref("Project"), title: f.string() },
+  // Wrong: true for every task that has a project.
+  visibility: { row: allow.where(e.exists("row.project", "p", (p) => e.notNull(p.id))) },
+});
+```
+
+In a policy, `exists` sees all rows as they are stored, not only those the caller may see. Write the rule of the parent again, seen from the child. A function that takes the path makes it one rule in one place:
+
+```ts
+const inProject = (path: string) =>
+  allow.where(
+    e.exists(path, "p", (p) =>
+      e.or(e.eq(p.created_by_id, "actor.id"), e.and(e.notNull("actor.id"), e.eq(p.private, false))),
+    ),
+  );
+
+entity("Task", {
+  fields: { project_id: f.ref("Project"), title: f.string() },
+  visibility: { row: allow.any(allow.role("admin"), inProject("row.project")), open: ["title"] },
+});
+entity("Comment", {
+  fields: { task_id: f.ref("Task"), text: f.string() },
+  visibility: { row: allow.any(allow.role("admin"), inProject("row.task.project")), open: ["text"] },
+});
+```
+
+The project itself has the same rule without `exists`, on its own fields. Only the `where` of a view sees what the caller may see, and there the rows are already limited by `visibility`.
+
+### A command can have the parent as its target
+
+A command that makes a new row has no row of its own to look at. Point `target` at the parent, and `access` can use the parent's fields:
+
+```ts
+command("task.create", {
+  access: { permit: allow.authenticated(), forbid: forbid.where(e.eq("target.archived", true)) },
+  input: { project_id: f.ref("Project"), title: f.string() },
+  target: { entity: "Project", by: "project_id" },
+  writes: [write.create("Task", "project_id", "title")],
+});
+```
+
+A caller who cannot see the project gets `404 NotFound`, the same answer as for a project that does not exist. So nobody adds a task to a project they may not see, without a rule for it in `access`.
+
+### System fields are hidden until you open them
+
+`created_at`, `updated_at`, `version` and `created_by_id` are hidden like every other field. A view can only return them, or sort by them, when they are in `open` or `fields` of the entity. Only `id` is always readable.
+
+Open `version` on every entity that has a command with `check_version: true`. The client must send it back as `expected_version`, and can only do that if a view returns it:
+
+```ts
+entity("Note", {
+  fields: { text: f.string() },
+  visibility: { row: allow.owner(), open: ["text", "version", "updated_at"] },
+});
+```
+
+### A view has no order of its own
+
+A view cannot name the order of its rows. When the caller does not ask for one, the rows come sorted by `id`. The order the caller asks for is used first, and `id` after it.
+
+`sort_by` means two different things:
+
+| Where | What it is | Example |
+|---|---|---|
+| In a view | The fields the caller may sort by. The caller picks the fields and the direction | `sort_by: ["due_on", "title"]` |
+| In an include | The fixed order of the related rows, with a direction | `sort_by: [{ field: "due_on", dir: "desc" }]` |
+
+A client that wants the newest rows first must ask for it, and `created_at` must then be in the view's `sort_by` and be readable.
+
+### 403 or an empty list
+
+A caller that the `visibility.row` of the entity can never let through gets `403 Forbidden` from the view. A role that no `permit` names is one example. A caller that the rule could let through, but that has no rows right now, gets an empty list.
+
+So an empty list does not tell you that the rule is right. Test a view with a caller who should be turned away, too.
+
+### Checking a spec
+
+`vard check` takes a document, such as `vard.json`. It cannot read a spec. `vard build` checks the spec before it writes the document. To check without writing, for example in CI, use `vard build --check`. It also fails when `vard.json` is not up to date.
+
+### Lists from several files
+
+A large service is often split into files that each export their entities, views and commands. Put the lists together with spread:
+
+```ts
+const visibility = { row: allow.authenticated() };
+const hr = { entities: [entity("Employee", { fields: { name: f.string() }, visibility })] };
+const sales = { entities: [entity("Order", { fields: { sum: f.decimal(2) }, visibility })] };
+
+const entities = [...hr.entities, ...sales.entities];
+```
+
+`[hr, sales].flatMap((m) => m.entities)` gives the same list when it runs, but TypeScript answers with a very long error, since every entity has a type of its own that names its fields.
 
 ## Reviewing changes
 
@@ -135,4 +370,4 @@ The changes are sorted into four levels:
 | `data` | Rows that are already stored need attention |
 | `info` | Everything else |
 
-When it cannot prove that a rule became stricter, it asks for a review. A renamed field looks like one that is removed and one that is new.
+When it cannot prove that a rule became stricter, it asks for a review with the code `ACCESS_WIDENED`. That does not always mean that more get through: the message says when `vard diff` cannot tell, and lists the conditions that were added and removed. A renamed field looks like one that is removed and one that is new.

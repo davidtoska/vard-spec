@@ -49,9 +49,18 @@ function shared<Effect extends "allow" | "forbid">(effect: Effect) {
     actorKind: (...kinds: ActorKind[]) => rule(oneOf("actor.kind", kinds, `${effect}.actorKind`)),
     /** The row is the caller's own user. */
     self: () => rule((subject) => e.eq(e.var(`${subject}.id`), "actor.id")),
-    /** The field holds the caller's id. */
+    /**
+     * The field holds the caller's id. `created_by_id` can be empty, and an unknown forbid forbids
+     * everyone, so forbid.owner() says "not empty, and the caller's" for that field.
+     */
     owner: (field = "created_by_id") =>
-      rule((subject) => e.eq(e.var(`${subject}.${field}`), "actor.id")),
+      rule((subject) => {
+        const holder = e.var(`${subject}.${field}`);
+        const own = e.eq(holder, "actor.id");
+        return effect === "forbid" && field === "created_by_id"
+          ? e.and(e.notNull(holder), own)
+          : own;
+      }),
     where: (condition: Condition) => rule(() => condition),
     /** At least one rule holds. */
     any: (...rules: Rule[]) =>

@@ -141,7 +141,9 @@ function printChanges(changes: Change[]): void {
     const found = changes.filter((c) => c.level === level);
     if (found.length === 0) continue;
     console.log(`${TITLES[level]} (${found.length})`);
-    for (const c of found) console.log(`  ${c.code} ${c.path}\n    ${c.message}`);
+    for (const c of found) {
+      console.log(`  ${c.code} ${c.path}\n    ${c.message.replaceAll("\n", "\n      ")}`);
+    }
   }
 }
 

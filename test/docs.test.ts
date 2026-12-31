@@ -18,7 +18,7 @@ const dir = mkdtempSync(join(root, "test", "docs-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const PRELUDE = `
-import { allow, choiceSet, command, defineService, e, entity, enumType, event, f, forbid, hasMany, port, view, write } from "vard-spec";
+import { allow, choiceSet, command, compile, defineService, diff, e, entity, enumType, event, f, forbid, hasMany, port, view, write } from "vard-spec";
 const Status = enumType("Status", ["todo"]);
 const category = choiceSet("category", { managed_by_roles: ["admin"] });
 const Task = entity("Task", {

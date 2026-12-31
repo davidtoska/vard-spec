@@ -306,9 +306,24 @@ A port can start work that takes minutes or hours. The command only stores its c
 
 - The name in the document, for example `event_handlers`.
 - Is it needed in 1.0.0? It is a new optional key, so it can also come in 1.1. The safest is to try the design in the first generator before it is frozen.
-- How does a screen learn that something changed later? `invalidates` in the answer of a command only covers what the command itself changed.
 - **An event needs an id and a time.** The standard does not require it today, though an event may be delivered twice. This must be settled before 1.0.0.
 - **The content of an event is a copy**, without the rules in `visibility`. It should hold ids, and not sensitive data.
+
+## Idea: tell the screen when something changed later
+
+`invalidates` in the answer of a command only covers what the command itself changed. An event handler changes something afterwards, and the screen must learn of it.
+
+- **A stream from the server**, with Server-Sent Events. That is ordinary HTTP, and `EventSource` in the browser connects again by itself.
+- **It only says which views are out of date**, never what is in them. The screen fetches the view again, so the access rules hold as always.
+- **It only names views the client may use.** That something changed can also reveal something, so it must be considered what each caller is told.
+- **A message to one person is a row.** "Your mail was not sent, since the address is wrong" is stored in an ordinary entity that only the receiver can see, and shown in an ordinary view. It is not lost if the person is offline.
+- **Notifications can be one of the first packages**: an entity, a view, a command to mark as read, and a small part of a screen. The format needs nothing new.
+
+## Missing: not discussed enough yet
+
+- Work at fixed times, such as reminders and cleaning up.
+- A plan for changing stored data when the spec changes.
+- Rate limits, logs, monitoring and backup.
 
 ## Ideas for the generator
 

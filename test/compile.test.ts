@@ -244,6 +244,114 @@ test("a text that looks like a variable can still be a value", () => {
   });
 });
 
+test("a text that is written as a path, and is not a variable, is refused", () => {
+  // Through a relation. Before, it became a fixed text, and a forbid with it stopped nobody.
+  assert.throws(
+    () => e.eq("target.company.status", "input.name"),
+    (err: Error) =>
+      err.message.startsWith('"target.company.status" is not a variable: a variable has one dot') &&
+      err.message.includes("It would be taken as a fixed text") &&
+      err.message.includes(
+        'e.exists("target.company", "company", (company) => e.eq(company.status, ...))',
+      ) &&
+      err.message.endsWith('write e.lit("target.company.status").'),
+  );
+  assert.throws(() => e.neq("row.depot.code", "row.text"), /e\.exists\("row\.depot", "depot"/);
+  assert.throws(() => e.contains("row.company.name", "param.q"), /is not a variable/);
+  assert.throws(() => e.isNull("target.shipment.route_id"), /e\.exists\("target\.shipment"/);
+  assert.throws(() => e.eq("row.a.b.c", 1), /e\.exists\("row\.a\.b", "b", \(b\) => e\.eq\(b\.c/);
+  assert.throws(() => e.given("param.a.b", e.always()), /"param\.a\.b" is not a variable/);
+  assert.doesNotMatch(
+    (() => {
+      try {
+        e.eq("input.a.b", 1);
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return "";
+    })(),
+    /e\.exists/,
+    "only row, target and an alias have related rows",
+  );
+
+  // Nearly a root.
+  assert.throws(
+    () => e.contains("row.number", "params.search"),
+    /"params\.search" is not a variable: it starts with "params".* Did you mean "param\.search"\?.*e\.lit\("params\.search"\)/,
+  );
+  assert.throws(() => e.contains("rows.number", "param.search"), /Did you mean "row\.number"\?/);
+  assert.throws(() => e.eq("Row.number", 1), /Did you mean "row\.number"\?/);
+  assert.throws(() => e.in("inputs.ids", ["a"]), /Did you mean "input\.ids"\?/);
+  assert.throws(
+    () => e.eq("target.name", "user.name"),
+    /"user\.name" is not a variable.*The caller is "actor": actor\.id, actor\.role and actor\.kind/,
+  );
+
+  // The alias of an exists, written as text inside it.
+  assert.throws(
+    () => e.exists("row.depot", "d", () => e.eq("d.code", "OSL")),
+    /"d\.code" is written as a text inside e\.exists\(\.\.\., "d", \.\.\.\).*\(d\) => \.\.\. d\.code.*e\.var\("d\.code"\)/,
+  );
+  assert.throws(
+    () => e.exists("row.depot", "d", () => e.eq("d.region.name", "x")),
+    /e\.exists\("d\.region", "region"/,
+  );
+  // A field of a related row of a related row is undefined.
+  assert.throws(
+    () => e.exists("row.depot", "d", (d) => e.eq(d.region.name, "x")),
+    /got undefined.*an e\.exists inside the first one/,
+  );
+  assert.throws(() => (e.exists as any)("row.depot"), /takes three values/);
+  assert.throws(() => (e.exists as any)("row.depot", "d", e.always()), /takes three values/);
+});
+
+test("a text with a dot that is not written as a variable is a value, as before", () => {
+  const values = [
+    "a.b",
+    "1.2.3",
+    "me@example.com",
+    "www.example.com",
+    "report.final.pdf",
+    "d.code",
+    "row.",
+    "row. x",
+    "the row.status field",
+    "users.name",
+    "rowing.team",
+  ];
+  for (const value of values) {
+    assert.deepEqual(e.eq("row.text", value), {
+      op: "eq",
+      left: { var: "row.text" },
+      right: { lit: value },
+    });
+  }
+  // The alias is only known while its exists is written.
+  e.exists("row.depot", "d", (d) => e.eq(d.code, "OSL"));
+  assert.deepEqual(e.isNull("d.code"), { op: "is_null", arg: { lit: "d.code" } });
+  // The one who means the text says so, and a name that is built in code can be a variable.
+  assert.deepEqual(e.eq(e.lit("row.depot.code"), e.lit("params.q")), {
+    op: "eq",
+    left: { lit: "row.depot.code" },
+    right: { lit: "params.q" },
+  });
+  assert.deepEqual(
+    e.exists("row.depot", "d", () => e.eq(e.var("d.code"), e.lit("d.code"))),
+    {
+      op: "exists",
+      root: "row",
+      relation: "depot",
+      alias: "d",
+      where: { op: "eq", left: { var: "d.code" }, right: { lit: "d.code" } },
+    },
+  );
+  assert.deepEqual(e.in("row.text", ["row.a.b", "params.q"]), {
+    op: "in",
+    left: { var: "row.text" },
+    right: { lit: ["row.a.b", "params.q"] },
+  });
+});
+
 test("the types catch wrong field names", () => {
   // @ts-expect-error there is no such field
   view("x", { from: Note, fields: ["txt"] });

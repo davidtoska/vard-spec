@@ -241,6 +241,29 @@ SERVICE(
   assert.equal(result.err.match(/In the spec: /g)!.length, 5);
 });
 
+test("a path through a relation stops the build, with the line it is on", () => {
+  const file = spec(
+    "path.ts",
+    `${PATIENT}const Visit = entity("Visit", {
+  fields: { patient_id: f.ref(Patient), note: f.string() },
+  visibility: {
+    row: allow.where(e.neq("row.patient.name", "row.note")),
+    open: ["note"],
+  },
+});
+SERVICE(entities: [Patient, Visit], views: [], commands: [])`,
+  );
+  const result = vard("build", file, "--out", "path.json");
+  assert.equal(result.code, 2);
+  assert.equal(
+    result.err.replaceAll("\r\n", "\n"),
+    `vard: "row.patient.name" is not a variable: a variable has one dot, as in "row.status". It would be taken as a fixed text, and compared as these words. To read a field of a related row, write e.exists("row.patient", "patient", (patient) => e.eq(patient.name, ...)). If you mean the text itself, write e.lit("row.patient.name").
+      at ${file}:9:24
+`,
+  );
+  assert.equal(vard("check", "path.json").code, 2, "nothing was written");
+});
+
 test("check names it too, but --json is as the validator gave it", () => {
   const doc = JSON.parse(readFileSync(join(dir, "vard.json"), "utf8"));
   doc.entities.Employee.visibility.open = [];

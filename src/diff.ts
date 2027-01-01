@@ -648,7 +648,12 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
           ),
       });
       if (a.sort_by?.[0] !== b.sort_by?.[0])
-        report("info", "ORDER_CHANGED", at(p, "sort_by"), "The usual order may be different.");
+        report(
+          "info",
+          "ORDER_CHANGED",
+          at(p, "sort_by"),
+          "The list starts with another field. A view has no order of its own: rows come by id unless the caller asks for an order. A client that uses the first field as its usual order shows another.",
+        );
       if (Boolean(a.count) !== Boolean(b.count)) {
         report(
           b.count ? "info" : "breaking",

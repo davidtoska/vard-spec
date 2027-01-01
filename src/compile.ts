@@ -11,7 +11,7 @@ import {
 import { type Condition, e } from "./conditions.ts";
 import { type Field, f } from "./fields.ts";
 import { allow, toPolicy } from "./policy.ts";
-import { originOf, refName } from "./refs.ts";
+import { forgetDefined, LISTS, originOf, refName } from "./refs.ts";
 
 /** Used when the service has no User of its own. */
 const DEFAULT_USER = entity("User", {
@@ -23,6 +23,8 @@ const DEFAULT_USER = entity("User", {
     fields: { email: allow.self() },
   },
 });
+
+forgetDefined(DEFAULT_USER);
 
 /** Keys that only have a meaning on an entity field. */
 const STORAGE_KEYS = ["unique", "on_delete"];
@@ -108,14 +110,97 @@ function toEntity(def: EntityInput, where: string): Record<string, unknown> {
   };
 }
 
-/** Where each kind of definition is listed in defineService. */
-const LISTS = {
-  entity: "entities",
-  enum: "types",
-  choice_set: "choice_sets",
-  event: "events",
-  port: "ports",
-} as const;
+/** The kinds of definition that something else can use: a field, a view or a command. */
+const USED = ["entity", "enum", "choice_set", "event", "port"] as const;
+type Listed = (typeof USED)[number];
+
+/** The keys that the language knows. Any other key follows along, and the validator refuses it. */
+const KEYS = {
+  defineService: [
+    "service",
+    "clients",
+    "roles",
+    "types",
+    "choice_sets",
+    "entities",
+    "views",
+    "commands",
+    "events",
+    "ports",
+    "extensions",
+  ],
+  entity: [
+    "description",
+    "track_creator",
+    "fields",
+    "relations",
+    "indexes",
+    "invariants",
+    "visibility",
+  ],
+  view: [
+    "description",
+    "from",
+    "clients",
+    "params",
+    "where",
+    "fields",
+    "include",
+    "sort_by",
+    "count",
+    "default_limit",
+    "max_limit",
+  ],
+  command: [
+    "description",
+    "access",
+    "clients",
+    "idempotency",
+    "input",
+    "output",
+    "errors",
+    "target",
+    "reads",
+    "writes",
+    "emits",
+    "uses_ports",
+  ],
+};
+
+/** The number of letters that must be changed, added or removed to get from one word to the other. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      next[j] = Math.min(
+        row[j]! + 1,
+        next[j - 1]! + 1,
+        row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    row = next;
+  }
+  return row[b.length]!;
+}
+
+/** What a value is, in words, when it cannot be in a document. */
+function describe(value: unknown): string {
+  const made = value as { __kind?: unknown; __rule?: unknown; name?: unknown } | null;
+  if (typeof made?.__rule === "string") return "an allow.* or forbid.* rule";
+  if (made?.__kind === "field") return "a field, such as f.string()";
+  if (typeof made?.__kind === "string") return `the ${made.__kind} "${String(made.name)}"`;
+  if (typeof value === "function") return "a function";
+  return String(value);
+}
+const isJson = (value: unknown): boolean => {
+  try {
+    toJson(value);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Mistakes that the language can explain better than the validator, all of them in one go:
@@ -124,17 +209,53 @@ const LISTS = {
  */
 function findMistakes(service: ServiceInput): string[] {
   const input = service as Record<string, any>;
-  const listed = (kind: keyof typeof LISTS): any[] => {
+  const listed = (kind: Listed): any[] => {
     const items = input[LISTS[kind]];
     return Array.isArray(items) ? items.filter((item) => item?.__kind === kind) : [];
   };
+  // A list that is written as something else makes every check below say the wrong thing.
+  const notLists: string[] = [];
+  for (const key of Object.values(LISTS)) {
+    const items = input[key];
+    if (Array.isArray(items) || (items === undefined && key !== "entities")) continue;
+    const names =
+      typeof items === "object" && items !== null ? Object.keys(items).join(", ") : "...";
+    notLists.push(
+      items === undefined
+        ? `defineService has no ${key}. It is a list: ${key}: [...].`
+        : `${key} of defineService is a list, and got something else. Write ${key}: [${names}].`,
+    );
+  }
+  if (notLists.length > 0) return notLists;
+
+  const other: string[] = [];
+  /**
+   * An unknown key with a plain value follows along, and the validator names it. One that holds
+   * a rule, a field or a definition cannot be written in a document, so it is named here.
+   */
+  const unknownKeys = (def: unknown, kind: keyof typeof KEYS, where: string) => {
+    if (typeof def !== "object" || def === null) return;
+    for (const [key, value] of Object.entries(def)) {
+      if (KEYS[kind].includes(key) || value === undefined || isJson(value)) continue;
+      const near = KEYS[kind].find((known) => distance(known, key) <= 2);
+      const hint =
+        kind === "view" && key === "access"
+          ? " A view has no access rule: who may read is said in the visibility of the entity."
+          : near
+            ? ` Did you mean "${near}"?`
+            : ` The keys are: ${KEYS[kind].join(", ")}.`;
+      other.push(`${where} has the unknown key "${key}".${hint}`);
+    }
+  };
+  unknownKeys(input, "defineService", "defineService");
+
   const undefinedFields: string[] = [];
   const unlisted = new Map<object, Set<string>>();
   /** `ref` is what the user gave: an object, or a name that the validator looks up. */
   const use = (ref: unknown, user: string) => {
-    const kind = (ref as { __kind?: unknown } | null)?.__kind as keyof typeof LISTS;
+    const kind = (ref as { __kind?: unknown } | null)?.__kind as Listed;
     const name = (ref as { name?: unknown } | null)?.name;
-    if (typeof ref !== "object" || ref === null || !Object.hasOwn(LISTS, kind)) return;
+    if (typeof ref !== "object" || ref === null || !USED.includes(kind)) return;
     if (listed(kind).some((item) => item.name === name)) return;
     unlisted.set(ref, (unlisted.get(ref) ?? new Set()).add(user));
   };
@@ -151,21 +272,36 @@ function findMistakes(service: ServiceInput): string[] {
   };
 
   for (const { name, def } of listed("entity")) {
+    unknownKeys(def, "entity", name);
     fields(def?.fields, name, name);
     each(def?.relations, (relation) => use(relation.target, name));
   }
   for (const { name, def } of Array.isArray(input.views) ? input.views : []) {
     if (!def) continue;
+    unknownKeys(def, "view", name);
     use(def.from, name);
     fields(def.params, `${name}.params`, name);
   }
   for (const { name, def } of Array.isArray(input.commands) ? input.commands : []) {
     if (!def) continue;
+    unknownKeys(def, "command", name);
     fields(def.input, `${name}.input`, name);
     fields(def.output, `${name}.output`, name);
+    if (typeof def.target === "object" && def.target !== null && def.target.entity === undefined) {
+      other.push(
+        `${name}.target has no entity. Write target: { entity: <the entity>, by: "<the input that finds the row>" }.`,
+      );
+    }
     use(def.target?.entity, name);
-    for (const key of ["reads", "emits", "uses_ports"]) each(def[key], (ref) => use(ref, name));
-    each(def.writes, (change) => use(originOf(change), name));
+    for (const key of ["reads", "writes", "emits", "uses_ports"]) {
+      if (def[key] === undefined || Array.isArray(def[key])) continue;
+      const example = key === "writes" ? "write.update(...)" : "...";
+      other.push(`${name}.${key} is a list, and got something else. Write ${key}: [${example}].`);
+    }
+    for (const key of ["reads", "emits", "uses_ports"]) {
+      if (Array.isArray(def[key])) each(def[key], (ref) => use(ref, name));
+    }
+    if (Array.isArray(def.writes)) each(def.writes, (change) => use(originOf(change), name));
   }
   for (const { name, def } of listed("event")) fields(def?.payload, name, name);
   for (const { name, def } of listed("port")) {
@@ -176,12 +312,13 @@ function findMistakes(service: ServiceInput): string[] {
   }
 
   return [
+    ...other,
     ...undefinedFields.map(
       (where) =>
         `${where} is undefined. A field it was taken from may have been renamed or removed.`,
     ),
     ...[...unlisted].map(([ref, users]) => {
-      const { name, __kind } = ref as { name: string; __kind: keyof typeof LISTS };
+      const { name, __kind } = ref as { name: string; __kind: Listed };
       const by = [...users].join(", ");
       return `"${name}" is used by ${by}, and is not in ${LISTS[__kind]} of defineService.`;
     }),
@@ -213,7 +350,9 @@ export function compile(service: ServiceInput): VardDocument {
 
   const exposed: string[] = [];
   const clientDefs = mapValues(clients, ({ default_exposed, ...client }, name) => {
-    if (default_exposed && client.actor_kind !== "user") {
+    // A kind that does not exist is named by the validator, with the kinds that do.
+    const kinds = ["service", "agent", "anonymous"];
+    if (default_exposed && kinds.includes(client.actor_kind)) {
       throw new Error(
         `Client "${name}" is not used by people and cannot have default_exposed. List it on each view and command it may use.`,
       );
@@ -314,12 +453,23 @@ function toJson(value: unknown, path = ""): unknown {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
   if (Array.isArray(value)) return value.map((v, i) => toJson(v, `${path}/${i}`));
-  if (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+  const made = value as { __rule?: unknown; condition?: unknown; __kind?: unknown; def?: unknown };
+  const ofLanguage =
+    typeof value === "object" &&
+    ((typeof made.__rule === "string" && typeof made.condition === "function") ||
+      (typeof made.__kind === "string" && typeof made.def === "object"));
+  if (
+    !ofLanguage &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
     return Object.fromEntries(
       Object.entries(value)
         .filter(([, v]) => v !== undefined)
         .map(([key, v]) => [key, toJson(v, `${path}/${key}`)]),
     );
   }
-  throw new Error(`${path || "/"} has a value that cannot be written as JSON: ${String(value)}`);
+  throw new Error(
+    `${path || "/"} has a value that cannot be written as JSON: ${describe(value)}. Only texts, numbers, true, false, null, lists and plain objects can be in a document.`,
+  );
 }

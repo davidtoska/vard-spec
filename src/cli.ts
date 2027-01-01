@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { type Diagnostic, type VardDocument, validate } from "vard-format";
 import { compile } from "./compile.ts";
 import { type Change, diff, type Level } from "./diff.ts";
+import { notListed } from "./refs.ts";
 
 const HELP = `vard: write a vard/1 backend in TypeScript
 
@@ -16,9 +17,11 @@ const HELP = `vard: write a vard/1 backend in TypeScript
   vard check [vard.json] [--json]
       Checks a document against the standard.
 
-  vard diff <old.json> <new.json> [--fail-on review,breaking,data] [--json]
+  vard diff <old.json> <new.json> [--fail-on review,breaking,data,info] [--json]
       Shows what a change means: who can do more, what breaks, what happens to data.
       Use - as one of the files to read it from what is piped in.
+      The exit code is 0 whatever is found. With --fail-on it is 1 when a change has
+      one of the levels that are named.
 
   vard --help
   vard --version
@@ -56,6 +59,9 @@ const variable = (doc: unknown, path: string): string => {
 const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> = {
   UNKNOWN_VARIABLE: (doc, path) => {
     const name = variable(doc, path);
+    if (path.startsWith("/entities/") && name.startsWith("target.")) {
+      return `In visibility and in an invariant, the row is "row": write "row.${name.slice(7)}". A rule made with allow.where for a command must be written again with "row." for visibility.`;
+    }
     if (!path.startsWith("/commands/") || !name.startsWith("row.")) return undefined;
     const field = name.slice(4);
     return `In a command, the row is the target: write "target.${field}". A rule made with allow.where for visibility must be written again with "target." for a command.`;
@@ -71,6 +77,12 @@ const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> 
     const field = typeof name === "string" && /^\w+$/.test(name) ? `"${name}"` : "the field";
     return `Add ${field} to open: [...] in the visibility of its entity, or give it a rule under fields: { ... }. This also holds for version, created_at, updated_at and created_by_id.`;
   },
+  CLIENT_ALWAYS_DENIED: (doc, path) => {
+    const command = /^\/commands\/[^/]+/.exec(path)?.[0];
+    const forbids = command ? lookup(doc, `${command}/access/forbid`) : undefined;
+    if (!Array.isArray(forbids) || forbids.length === 0) return undefined;
+    return 'If a forbid rule is what stops them: forbid.role, forbid.self and forbid.owner compare with actor.role or actor.id, which are null for this caller, and an unknown forbid forbids. To let the caller through, write forbid.where(e.and(e.notNull("actor.role"), e.eq("actor.role", "<role>"))).';
+  },
   EXISTS_ALWAYS_TRUE: () =>
     'Write the rule of the parent again inside e.exists(...), seen from this row. A function that takes the path keeps it in one place: see "A child does not follow its parent" in docs/guide.md.',
 };
@@ -78,6 +90,24 @@ const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> 
 function explain(d: Diagnostic, doc: unknown): string {
   const hint = Object.hasOwn(HINTS, d.code) ? HINTS[d.code]!(doc, d.path) : undefined;
   return hint ? `${print(d)}\n  In the spec: ${hint}` : print(d);
+}
+
+/**
+ * What build and check print. The same message at several places is printed once, with the
+ * other places under it: one wrong letter in a rule that is shared gives one message, not twenty.
+ */
+function report(found: Diagnostic[], doc: unknown): string[] {
+  const groups = new Map<string, Diagnostic[]>();
+  for (const d of found) {
+    const key = `${d.severity} ${d.code} ${d.message}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  return [...groups.values()].map(([first, ...rest]) => {
+    if (rest.length === 0) return explain(first!, doc);
+    const places = rest.map((d) => `    ${d.path || "/"}`).join("\n");
+    const count = rest.length === 1 ? "1 more place" : `${rest.length} more places`;
+    return `${explain(first!, doc)}\n  The same message for ${count}:\n${places}`;
+  });
 }
 
 /** The first place in the stack that is in a file of the user: not this package, not Node.js. */
@@ -142,12 +172,18 @@ async function build(args: string[]): Promise<number> {
     const place = placeOf(err);
     throw new UsageError(place ? `${message(err)}\nat ${place}` : message(err));
   }
-  if (!spec.default?.service) {
+  if (typeof spec.default !== "object" || spec.default === null) {
     throw new UsageError(`${path} must have "export default defineService({ ... })".`);
+  }
+  if (!spec.default.service) {
+    throw new UsageError(
+      `${path}: the service has no "service" key. Write defineService({ service: { id: "my-service", name: "My service", version: "1.0.0" }, ... }).`,
+    );
   }
   const doc = compile(spec.default);
   const { valid, errors, warnings } = validate(doc);
-  for (const d of [...errors, ...warnings]) console.error(explain(d, doc));
+  for (const line of report([...errors, ...warnings], doc)) console.error(line);
+  for (const line of notListed(spec.default)) console.error(`warning: ${line}`);
   if (!valid) return 1;
 
   const text = `${JSON.stringify(doc, null, 2)}\n`;
@@ -175,7 +211,7 @@ function check(args: string[]): number {
   const result = validate(doc);
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
-    for (const d of [...result.errors, ...result.warnings]) console.log(explain(d, doc));
+    for (const line of report([...result.errors, ...result.warnings], doc)) console.log(line);
     if (result.valid) console.log(`${path} is valid.`);
   }
   return result.valid ? 0 : 1;

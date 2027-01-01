@@ -95,7 +95,14 @@ export const f = {
   json: () => other("json"),
   file: (file: { accept: string[]; max_bytes: number }) =>
     new Field<"other">({ type: "file", file }),
-  enum: (type: Named<"enum"> | string) => remember(other(refName(type, "f.enum()")), type),
+  enum: (type: Named<"enum"> | string) => {
+    if (Array.isArray(type)) {
+      throw new Error(
+        'f.enum() takes an enum, not a list of values. Define it first: const Kind = enumType("Kind", ["a", "b"]). Then write f.enum(Kind), and list Kind in types of defineService.',
+      );
+    }
+    return remember(other(refName(type, "f.enum()")), type);
+  },
   /** The id of a row. On an entity the field name must end in _id, and gives a relation. */
   ref: (entity: EntityRef | string) =>
     remember(new Field<"ref">({ type: "uuid", target: refName(entity, "f.ref()") }), entity),

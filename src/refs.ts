@@ -27,3 +27,73 @@ export function remember<T extends object>(holder: T, ref: unknown): T {
 }
 export const originOf = (holder: unknown): Origin | undefined =>
   typeof holder === "object" && holder !== null ? origins.get(holder) : undefined;
+
+const defined: WeakRef<Origin>[] = [];
+
+/**
+ * Remembers everything that entity(), view(), command() and the others have made. Nothing uses a
+ * view or a command, so one that is left out of defineService would be gone without a word.
+ * vard build compares this with what is listed.
+ */
+export function noteDefined<T extends Origin>(definition: T): T {
+  // A program that makes very many definitions must not keep a place for those that are gone.
+  if (defined.length >= 4096 && (defined.length & (defined.length - 1)) === 0) {
+    const alive = defined.filter((ref) => ref.deref() !== undefined);
+    if (alive.length < defined.length) defined.splice(0, defined.length, ...alive);
+  }
+  defined.push(new WeakRef(definition));
+  return definition;
+}
+/** For what the language makes itself, such as the User that a service gets when it has none. */
+export function forgetDefined(definition: Origin): void {
+  const at = defined.findIndex((ref) => ref.deref() === definition);
+  if (at >= 0) defined.splice(at, 1);
+}
+
+/** Where each kind of definition is listed in defineService. */
+export const LISTS = {
+  entity: "entities",
+  enum: "types",
+  choice_set: "choice_sets",
+  view: "views",
+  command: "commands",
+  event: "events",
+  port: "ports",
+} as const;
+const MADE_BY = {
+  entity: "entity",
+  enum: "enumType",
+  choice_set: "choiceSet",
+  view: "view",
+  command: "command",
+  event: "event",
+  port: "port",
+} as const;
+
+/**
+ * A line for each list of defineService that lacks something that was defined while the spec was
+ * loaded. These are warnings: a file may define more than it lists on purpose.
+ */
+export function notListed(service: unknown): string[] {
+  const lines: string[] = [];
+  for (const [kind, list] of Object.entries(LISTS)) {
+    const items: unknown = (service as Record<string, unknown> | null)?.[list];
+    const listed = new Set(
+      (Array.isArray(items) ? items : []).map((item: Origin | undefined) => item?.name),
+    );
+    const names = new Set<string>();
+    for (const ref of defined) {
+      const found = ref.deref();
+      if (found?.__kind === kind && !listed.has(found.name)) names.add(found.name);
+    }
+    if (names.size === 0) continue;
+    const made = `${MADE_BY[kind as keyof typeof MADE_BY]}(...)`;
+    const what = [...names].map((name) => `"${name}"`).join(", ");
+    lines.push(
+      names.size === 1
+        ? `${what} is made with ${made}, and is not in ${list} of defineService. It is not in the document.`
+        : `${what} are made with ${made}, and are not in ${list} of defineService. They are not in the document.`,
+    );
+  }
+  return lines;
+}

@@ -86,6 +86,11 @@ const flat = (rules: Rule[]): Rule[] => rules.flatMap((r) => (r.parts ? flat(r.p
 
 export function toPolicy(input: PolicyInput, subject: "row" | "target", where: string): Policy {
   if (typeof input !== "object" || input === null) throw new Error(`${where} needs a rule.`);
+  if (Array.isArray(input)) {
+    throw new Error(
+      `${where} is a list, and one rule goes here. Put the list inside permit: { permit: [a, b] }, or write allow.any(a, b).`,
+    );
+  }
   if ("op" in input || "lit" in input) {
     throw new Error(`${where} is a condition. Wrap it in allow.where(...).`);
   }

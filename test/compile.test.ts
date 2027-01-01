@@ -352,6 +352,97 @@ test("a text with a dot that is not written as a variable is a value, as before"
   });
 });
 
+test("a value of the wrong shape is named in the words of the language", () => {
+  const policy = (visibility: any) =>
+    service({ entities: [entity("Note", { ...Note.def, visibility })] });
+  assert.throws(
+    () => compile(policy({ row: [allow.owner(), allow.role("member")] })),
+    /^Error: Note\.visibility\.row is a list, and one rule goes here\. Put the list inside permit: \{ permit: \[a, b\] \}, or write allow\.any\(a, b\)\.$/,
+  );
+  assert.throws(
+    () => compile(policy({ row: allow.owner(), fields: { text: [allow.owner()] } })),
+    /Note\.visibility\.fields\.text is a list/,
+  );
+  assert.throws(
+    () => f.enum(["a", "b"] as any),
+    /takes an enum, not a list of values.*enumType\("Kind", \["a", "b"\]\).*types of defineService/,
+  );
+  assert.throws(
+    () => compile(service({ entities: { Note } as any })),
+    /^Error: entities of defineService is a list, and got something else\. Write entities: \[Note\]\.$/,
+  );
+  assert.throws(
+    () => compile(service({ entities: undefined as any })),
+    /defineService has no entities/,
+  );
+  assert.throws(() => compile(service({ views: {} as any })), /views of defineService is a list/);
+  const bad = command("note.drop", {
+    access: allow.public(),
+    input: { note_id: f.ref(Note) },
+    target: { by: "note_id" } as any,
+    writes: write.delete(Note) as any,
+    reads: Note as any,
+  });
+  assert.throws(
+    () => compile(service({ commands: [bad] })),
+    (err: Error) => {
+      assert.deepEqual(err.message.split("\n"), [
+        'note.drop.target has no entity. Write target: { entity: <the entity>, by: "<the input that finds the row>" }.',
+        "note.drop.reads is a list, and got something else. Write reads: [...].",
+        "note.drop.writes is a list, and got something else. Write writes: [write.update(...)].",
+      ]);
+      return true;
+    },
+  );
+});
+
+test("an unknown key that holds a rule or a definition is named, not its inside", () => {
+  const withAccess = view("note.list", {
+    from: Note,
+    fields: ["text"],
+    access: allow.role("member"),
+  } as any);
+  assert.throws(
+    () => compile(service({ views: [withAccess] })),
+    /^Error: note\.list has the unknown key "access"\. A view has no access rule: who may read is said in the visibility of the entity\.$/,
+  );
+  assert.throws(
+    () => compile(service({ wiews: [view("note.all", { from: Note, fields: ["text"] })] } as any)),
+    /^Error: defineService has the unknown key "wiews"\. Did you mean "views"\?$/,
+  );
+  const acces = command("note.add", { acces: allow.public(), access: allow.public() } as any);
+  assert.throws(
+    () => compile(service({ commands: [acces] })),
+    /note\.add has the unknown key "acces"\. Did you mean "access"\?/,
+  );
+  const odd = entity("Note", { ...Note.def, zzzzzz: allow.public() } as any);
+  assert.throws(
+    () => compile(service({ entities: [odd] })),
+    /Note has the unknown key "zzzzzz"\. The keys are: description, track_creator, fields,/,
+  );
+  // Somewhere the language does not know the keys, the value is said in words.
+  assert.throws(
+    () => compile(service({ extensions: { x: { rule: allow.public(), of: Note } } })),
+    /\/extensions\/x\/rule has a value that cannot be written as JSON: an allow\.\* or forbid\.\* rule\. Only texts/,
+  );
+  assert.throws(
+    () => compile(service({ extensions: { of: Note } })),
+    /cannot be written as JSON: the entity "Note"/,
+  );
+});
+
+test("a kind of client that does not exist is named by the validator", () => {
+  const clients = {
+    web: { label: "Web", auth: "session", actor_kind: "human", default_exposed: true },
+  } as any;
+  const { errors } = validate(compile(service({ clients })));
+  assert.deepEqual(
+    errors.map((x) => `${x.code} ${x.path}`),
+    ["SCHEMA /clients/web/actor_kind"],
+  );
+  assert.match(errors[0]!.message, /user, service, agent, anonymous/);
+});
+
 test("the types catch wrong field names", () => {
   // @ts-expect-error there is no such field
   view("x", { from: Note, fields: ["txt"] });

@@ -264,6 +264,106 @@ SERVICE(entities: [Patient, Visit], views: [], commands: [])`,
   assert.equal(vard("check", "path.json").code, 2, "nothing was written");
 });
 
+test("what is defined and not listed is named in a warning", () => {
+  const file = spec(
+    "lost.ts",
+    `${PATIENT}const Kind = enumType("Kind", ["card"]);
+const Spare = entity("Spare", { fields: {}, visibility: { row: allow.public() } });
+const commands = [
+  command("patient.add", { access: allow.authenticated() }),
+  command("patient.drop", { access: allow.authenticated() }),
+];
+const views = [view("patient.list", { from: Patient, fields: ["name"] })];
+const kept = command("patient.keep", { access: allow.authenticated() });
+SERVICE(entities: [Patient], views: [], commands: [kept])`,
+  );
+  const result = vard("build", file, "--out", "lost.json");
+  assert.equal(result.code, 0, "they are warnings");
+  assert.equal(
+    result.err.replaceAll("\r\n", "\n"),
+    `warning: "Spare" is made with entity(...), and is not in entities of defineService. It is not in the document.
+warning: "Kind" is made with enumType(...), and is not in types of defineService. It is not in the document.
+warning: "patient.list" is made with view(...), and is not in views of defineService. It is not in the document.
+warning: "patient.add", "patient.drop" are made with command(...), and are not in commands of defineService. They are not in the document.
+`,
+  );
+  const doc = JSON.parse(readFileSync(join(dir, "lost.json"), "utf8"));
+  assert.deepEqual(Object.keys(doc.commands), ["patient.keep"]);
+  // A spec that lists everything has no such line, also when it has no User of its own.
+  assert.equal(vard("build", staff, "--out", "out/quiet.json").err, "");
+});
+
+test("a service without the service key is told so", () => {
+  const file = spec(
+    "nokey.ts",
+    `export default defineService({ name: "x", clients: {}, roles: [], entities: [], views: [], commands: [] } as any);\n`,
+  );
+  const result = vard("build", file);
+  assert.equal(result.code, 2);
+  assert.match(
+    result.err,
+    /the service has no "service" key\. Write defineService\(\{ service: \{ id: /,
+  );
+  const none = spec("noexport.ts", "export const x = 1;\n");
+  assert.match(vard("build", none).err, /must have "export default defineService/);
+});
+
+test("the same message at several places is printed once", () => {
+  const file = spec(
+    "shared.ts",
+    `${PATIENT}const staff = allow.role("dispacher");
+const one = (name: string) =>
+  command(name, { access: { permit: staff, forbid: forbid.role("member") }, clients: ["web", "kiosk"] });
+export default defineService({
+  service: { id: "clinic", name: "Clinic", version: "1.0.0" },
+  clients: {
+    web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true },
+    kiosk: { label: "Kiosk", auth: "none", actor_kind: "anonymous" },
+  },
+  roles: ["member"],
+  entities: [Patient],
+  views: [],
+  commands: [one("a.one"), one("a.two"), one("a.three")],
+});
+`,
+  );
+  const result = vard("build", file, "--out", "shared.json");
+  assert.equal(result.code, 1);
+  const err = result.err.replaceAll("\r\n", "\n");
+  assert.ok(
+    err.startsWith(`error UNKNOWN_ROLE /commands/a.one/access/permit/0/right/lit
+  There is no role named "dispacher". The roles are: member.
+  The same message for 2 more places:
+    /commands/a.two/access/permit/0/right/lit
+    /commands/a.three/access/permit/0/right/lit
+`),
+    err,
+  );
+  assert.equal(err.match(/error UNKNOWN_ROLE/g)!.length, 1);
+  // The way out that the guide gives for a forbid and a caller who is not signed in.
+  assert.match(
+    err,
+    /warning CLIENT_ALWAYS_DENIED \/commands\/a\.one\/clients\/1\n {2}.*\n {2}In the spec: If a forbid rule is what stops them.*forbid\.where\(e\.and\(e\.notNull\("actor\.role"\)/,
+  );
+});
+
+test("target in visibility is told to be row", () => {
+  const file = spec(
+    "target.ts",
+    `const Patient = entity("Patient", {
+  fields: { name: f.string(), owner_id: f.ref("User").nullable() },
+  visibility: { row: allow.where(e.eq("target.owner_id", "actor.id")), open: ["name"] },
+});
+SERVICE(entities: [Patient], views: [], commands: [])`,
+  );
+  const result = vard("build", file, "--out", "target.json");
+  assert.equal(result.code, 1);
+  assert.match(
+    result.err,
+    /error UNKNOWN_VARIABLE .*\r?\n {2}.*\r?\n {2}In the spec: .*write "row\.owner_id"/,
+  );
+});
+
 test("check names it too, but --json is as the validator gave it", () => {
   const doc = JSON.parse(readFileSync(join(dir, "vard.json"), "utf8"));
   doc.entities.Employee.visibility.open = [];
@@ -296,6 +396,10 @@ test("every option in --help is in the documentation, and works", () => {
   assert.equal(vard("build", staff, "--out", "out/staff.json").code, 0);
   assert.equal(vard("build", staff, "--out", "out/staff.json", "--check").code, 0);
   assert.equal(vard("check", "out/staff.json", "--json").code, 0);
+  // Every level that --fail-on takes is in the help, and so is what the exit code is without it.
+  assert.match(help, /--fail-on review,breaking,data,info\]/);
+  assert.match(help, /The exit code is 0 whatever is found/);
+  assert.equal(vard("diff", "out/staff.json", "out/staff.json", "--fail-on", "info").code, 0);
   assert.equal(vard("build", "--help").out, help);
   assert.equal(vard("-h").out, help);
 });

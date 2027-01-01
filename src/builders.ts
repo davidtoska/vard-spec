@@ -1,7 +1,7 @@
 import type { Condition } from "./conditions.ts";
 import type { Field } from "./fields.ts";
 import type { PolicyInput } from "./policy.ts";
-import { refName, remember } from "./refs.ts";
+import { noteDefined, refName, remember } from "./refs.ts";
 
 export type Fields = Record<string, Field>;
 export type SystemField = "id" | "created_at" | "updated_at" | "version" | "created_by_id";
@@ -46,7 +46,7 @@ export interface HasMany {
 }
 
 export function entity<F extends Fields>(name: string, def: EntityInput<F>): EntityRef<F> {
-  return { ...define("entity", name, def), fields: def.fields };
+  return noteDefined({ ...define("entity", name, def), fields: def.fields });
 }
 export const hasMany = (target: EntityRef | string, foreign_key: string): HasMany => ({
   target,
@@ -61,7 +61,7 @@ export function enumType(
   values: string[],
   options: { description?: string } = {},
 ): EnumRef {
-  return define("enum", name, { ...options, values });
+  return noteDefined(define("enum", name, { ...options, values }));
 }
 
 export interface ChoiceSetInput {
@@ -72,7 +72,7 @@ export interface ChoiceSetInput {
 }
 export type ChoiceSetRef = Definition<"choice_set", ChoiceSetInput>;
 export const choiceSet = (name: string, def: ChoiceSetInput): ChoiceSetRef =>
-  define("choice_set", name, def);
+  noteDefined(define("choice_set", name, def));
 
 // ── Views ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -100,7 +100,7 @@ export interface ViewInput<F extends Fields = Fields> {
 }
 export type ViewRef = Definition<"view", ViewInput<any>>;
 export const view = <F extends Fields = Fields>(name: string, def: ViewInput<F>): ViewRef =>
-  define("view", name, def);
+  noteDefined(define("view", name, def));
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────
 
@@ -149,19 +149,21 @@ export interface CommandInput {
 }
 export type CommandRef = Definition<"command", CommandInput>;
 export const command = (name: string, def: CommandInput): CommandRef =>
-  define("command", name, def);
+  noteDefined(define("command", name, def));
 
 // ── Events and ports ────────────────────────────────────────────────────────────────────────────
 
 export type EventRef = Definition<"event", { description?: string; payload: Fields }>;
-export const event = (name: string, def: EventRef["def"]): EventRef => define("event", name, def);
+export const event = (name: string, def: EventRef["def"]): EventRef =>
+  noteDefined(define("event", name, def));
 
 export interface PortInput {
   description?: string;
   methods: Record<string, { description?: string; input: Fields; output: Fields }>;
 }
 export type PortRef = Definition<"port", PortInput>;
-export const port = (name: string, def: PortInput): PortRef => define("port", name, def);
+export const port = (name: string, def: PortInput): PortRef =>
+  noteDefined(define("port", name, def));
 
 // ── Service ─────────────────────────────────────────────────────────────────────────────────────
 

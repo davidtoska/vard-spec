@@ -72,7 +72,7 @@ Employees see their own salary, but this command can only change the phone numbe
 | `--json` | `check`, `diff` | Prints JSON for tools. Its form is [locked](docs/stability.md) |
 | `--fail-on <levels>` | `diff` | Fails if a change has one of the levels, separated by commas: `review`, `breaking`, `data`, `info` |
 
-Without a file name, `build` reads `service.vard.ts` and `check` reads `vard.json`, in the folder it is run from. The exit code is 0 when all is fine, 1 when a check failed, and 2 for wrong use, a file that cannot be read, or a spec that cannot be turned into a document.
+Without a file name, `build` reads `service.vard.ts` and `check` reads `vard.json`, in the folder it is run from. The exit code is 0 when all is fine, 1 when a check failed, and 2 for wrong use, a file that cannot be read, or a spec that cannot be turned into a document. `vard diff` gives 0 also when it finds changes that need a review, unless `--fail-on` names their level.
 
 In a project that has the package, run them with `npx --no-install vard` or `pnpm vard`. Without `--no-install`, npx would fetch another package called `vard` if this one was missing.
 

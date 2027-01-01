@@ -2,6 +2,8 @@
 
 Every change has a level, a code, a path and a message. The levels are explained in the [guide](guide.md#reviewing-changes). The same code can have different levels: a new input is `breaking` if it must be sent, and `info` if it may be left out.
 
+The exit code is 0 whatever is found, also changes that are `review`. With `--fail-on review,breaking,data,info`, or some of these levels, it is 1 when a change has one of them. Wrong use and a document that is not valid give 2.
+
 `--json` gives `{ "changes": [{ "level", "code", "path", "message" }] }`. The path is a JSON Pointer to the place in the new document, or in the old one when the thing is removed. For a change to a list, such as `roles`, `clients` or the `open` fields of an entity, the path is the list, and the message names the item. Messages are for people and may change at any time.
 
 ## Access

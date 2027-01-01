@@ -2,6 +2,63 @@
 
 vard-spec and [vard-format](https://github.com/davidtoska/vard-format) always have the same version.
 
+## Unreleased
+
+These changes come from the open issues: what ten apps that were built by AI agents met on the way. `api.txt` is the same. A spec that was right gives the same document as in 0.3.0.
+
+### A spec that built before is now refused: a text written as a path
+
+A text in a condition that is written as a path, and is not a variable, now stops the build. Before, it became a fixed text without a word, and the rule compared with those words: a `forbid` with it stopped nobody, and a `where` with it gave no rows.
+
+| Written | Message |
+|---|---|
+| `"row.depot.code"`, `"target.company.status"`: one of `actor`, `request`, `input`, `target`, `row` and `param`, and more than one dot | `... is not a variable: a variable has one dot`, and how to read a field of a related row with `e.exists` |
+| `"params.search"`, `"rows.number"`, `"Row.number"`: nearly one of the six words | `Did you mean "param.search"?` |
+| `"user.name"` | `The caller is "actor": actor.id, actor.role and actor.kind.` |
+| `"d.code"` as text inside `e.exists(..., "d", ...)` | Use the argument of the function, or `e.var("d.code")` |
+
+Every message ends with `If you mean the text itself, write e.lit("...")`, and `vard build` prints the file and the line. Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. If your spec has such a text on purpose, wrap it in `e.lit(...)`: the document is then the same as before. If it was a mistake, the rule never did what it says, and the fix gives another document. Read the difference with `vard diff`.
+
+A field name without `row.` in front, such as `e.contains("receiver", "param.q")`, is still a value, and nothing warns about it. The language cannot tell it from a word.
+
+### `vard build`
+
+- A view, command, entity, enum, choice set, event or port that was made while the spec was loaded, and is not in its list in `defineService`, gives a warning: `warning: "company.create" is made with command(...), and is not in commands of defineService. It is not in the document.` Before, a list that was left out of `defineService` gave a document without it, and no word. The exit code is not changed by it.
+- The same message from the validator at several places is printed once, with the other places under it: `The same message for 20 more places:`. `vard check` does the same. `--json` is as before.
+- A `service` without the `service` key is told that the key is missing. Before, the message said that the file must have `export default defineService`.
+- A list where one rule goes, as in `row: [a, b]`, says that a list goes inside `permit`, or in `allow.any(a, b)`. Before: `has the unknown key "0"`.
+- An unknown key that holds a rule, a field or a definition is named with its place: `user.list has the unknown key "access". A view has no access rule: who may read is said in the visibility of the entity.` and `defineService has the unknown key "wiews". Did you mean "views"?`. Before, the message showed the source of a function. An unknown key with a plain value is named by the validator, as before.
+- `f.enum(["a", "b"])` says to make the enum with `enumType("Kind", [...])` first.
+- `entities: { User, Depot }` says that `entities` is a list. The same for the other lists of `defineService`, and for `reads`, `writes`, `emits` and `uses_ports` of a command, with the name of the command.
+- A `target` without `entity` says so.
+- `e.exists("row.shipment")` without its function says what the three values are. A value that is `undefined` in a condition says that a related row only has its own fields.
+- `actor_kind: "human"` with `default_exposed` is now answered by the validator, which lists the kinds. Before, the message was about `default_exposed`.
+- A value that cannot be in a document is said in words, such as `an allow.* or forbid.* rule` or `the entity "Note"`.
+- Two more messages from the validator get a line that starts with `In the spec:`: `CLIENT_ALWAYS_DENIED` on a command that has a `forbid` (how to let a caller who is not signed in past `forbid.role`), and `UNKNOWN_VARIABLE` for `target.` in visibility (the row is `row`).
+
+### `vard diff`
+
+Codes, levels and exit codes are the same.
+
+- `vard --help` lists `info` among the levels of `--fail-on`, which was always accepted, and says that the exit code is 0 whatever is found unless `--fail-on` is given. `docs/diff.md` and the guide say it too.
+- `ORDER_CHANGED` for the `sort_by` of a view no longer says `The usual order may be different.` A view has no order of its own, and the message says so.
+
+### Documentation
+
+- The guide says that `vard build` warns with `CLIENT_ALWAYS_DENIED`. It said that nothing warns about `forbid.role` and callers who are not signed in.
+- New in the guide: `.length(20)` means at least 20, what `.pattern()` takes, the form of a date and a timestamp, the three rules for a decimal text, the three values of `.onDelete()`, the fields and the addresses of the options of a choice set, what breaks an invariant and what does not, that `allow.self()` only has a meaning on `User`, one rule or `{ permit, forbid }`, what a variable is, that `e.contains` and `e.startsWith` do not tell capital letters apart, that a related row the caller may not see is `null` in an include, what `allow_hidden` costs, and the values of `auth` and `actor_kind`.
+
+### Open questions
+
+These need a person's approval, and nothing is changed for them. Those under 0.3.0 are still open.
+
+- **`.length(20)` means "at least 20".** Three agents guessed "at most" or "exactly". A `.minLength()` beside `.maxLength()`, and `.length` only with two numbers, would change `api.txt`.
+- **`vard diff` exits 0 with changes that are `review`.** A script that reads the exit code takes it for "nothing to review". Another default is a change to what `docs/stability.md` locks.
+- **A warning for `allow.self()` on another entity than `User`, for `allow.owner` on a field that does not refer to `User`, and for an input with a default that a command updates.** All three can be seen in the document, so they belong to the validator in vard-format.
+- **A warning for a text on the left of a comparison that is the name of a field**, as in `e.contains("receiver", "param.q")`. It can be seen in the document too.
+- **A warning for a client that can never get an include**, as `CLIENT_ALWAYS_DENIED` gives for the entity of the view.
+- **The package on npm**, so that pnpm does not ask for a line with the commit at every version.
+
 ## 0.3.0 (2027-01-01)
 
 These changes come from what users reported after writing larger applications in the language. A spec gives the same document as in 0.2.0, and `api.txt` is the same.

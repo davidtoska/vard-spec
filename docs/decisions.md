@@ -10,7 +10,7 @@ Short reasons for choices that are easy to question, so that they are not made a
 - **Only clients for people can be `default_exposed`.** An AI agent must never get access because somebody forgot to exclude it.
 - **Unknown keys are errors.** A misspelled `visibilty` must not be a rule that quietly disappears. `compile` passes unknown keys on, so that the validator of the format rejects them.
 - **`.optional()` and `.nullable()` are different things.** They were once one, and a value that was `null` on purpose was refused.
-- **Texts such as `"row.status"` are variables.** Conditions are read far more often than they are written, and this keeps them short. `e.lit` is there for the rare text that looks like one.
+- **Texts such as `"row.status"` are variables.** Conditions are read far more often than they are written, and this keeps them short. `e.lit` is there for the rare text that looks like one. A text that is written as a path and is not a variable, such as `"row.project.status"` or `"params.q"`, is refused: as a value it made an access rule that stopped nobody, without a word.
 - **References by name are allowed.** Two entities can refer to each other, and one of them must come first in the file.
 
 ## `vard diff`

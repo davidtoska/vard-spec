@@ -10,8 +10,11 @@ import {
   defineService,
   e,
   entity,
+  enumType,
+  event,
   f,
   forbid,
+  hasMany,
   type ServiceInput,
   view,
   write,
@@ -108,6 +111,100 @@ test("mistakes in the spec are explained", () => {
   assert.throws(
     () => compile(service({ extensions: { x: new Date() } })),
     /cannot be written as JSON/,
+  );
+});
+
+test("an object that is used but not listed is reported before the validator", () => {
+  const Kind = enumType("Kind", ["a"]);
+  const Folder = entity("Folder", {
+    fields: { name: f.string() },
+    relations: { notes: hasMany(Note, "folder_id") },
+    visibility: { row: allow.authenticated() },
+  });
+  const Filed = entity("Filed", {
+    // The copy made by .nullable() still knows where it came from.
+    fields: { folder_id: f.ref(Folder).nullable(), kind: f.enum(Kind) },
+    visibility: { row: allow.authenticated() },
+  });
+  const Moved = event("Moved", { payload: { folder_id: f.ref(Folder) } });
+  const move = command("note.move", {
+    access: allow.authenticated(),
+    input: { folder_id: Filed.fields.folder_id },
+    reads: [Folder],
+    emits: [Moved],
+  });
+  const message = (input: ServiceInput) => {
+    try {
+      compile(input);
+    } catch (err) {
+      return (err as Error).message.split("\n");
+    }
+    return [];
+  };
+  assert.deepEqual(message(service({ entities: [Note, Filed], commands: [move] })), [
+    '"Folder" is used by Filed, note.move, and is not in entities of defineService.',
+    '"Kind" is used by Filed, and is not in types of defineService.',
+    '"Moved" is used by note.move, and is not in events of defineService.',
+  ]);
+  // What is not listed is not read, so Note in the relation of Folder is not missed.
+  assert.deepEqual(
+    message(service({ entities: [Folder], views: [], types: [Kind], events: [Moved] })),
+    ['"Note" is used by Folder, and is not in entities of defineService.'],
+  );
+  const all = { entities: [Note, Folder, Filed], types: [Kind], events: [Moved], commands: [move] };
+  assert.deepEqual(message(service(all)), []);
+
+  // A name as text is looked up by the validator, as before.
+  const byName = command("note.file", { access: allow.authenticated(), reads: ["Folder"] });
+  assert.deepEqual(errorsOf(service({ commands: [byName] })), ["UNKNOWN_ENTITY"]);
+  // A User of your own that is not listed would be replaced by the simple one without a word.
+  const User = entity("User", { fields: {}, visibility: { row: allow.self() } });
+  const Pet = entity("Pet", {
+    fields: { owner_id: f.ref(User) },
+    visibility: { row: allow.authenticated() },
+  });
+  assert.deepEqual(message(service({ entities: [Note, Pet] })), [
+    '"User" is used by Pet, and is not in entities of defineService.',
+  ]);
+});
+
+test("every field that is undefined is named in one error", () => {
+  const old = Note.fields as any;
+  const broken = service({
+    entities: [
+      Note,
+      entity("Draft", { fields: { text: old.body }, visibility: { row: allow.owner() } }),
+    ],
+    views: [view("note.find", { from: Note, params: { text: old.body }, fields: ["text"] })],
+    commands: [
+      command("note.add", { access: allow.authenticated(), input: { text: old.body } }),
+      command("note.show", { access: allow.authenticated(), output: { text: old.body } }),
+    ],
+    events: [event("NoteAdded", { payload: { text: old.body } })],
+  });
+  assert.throws(
+    () => compile(broken),
+    (err: Error) => {
+      assert.deepEqual(
+        err.message
+          .split("\n")
+          .map((line) => line.replace(/ is undefined\. .*(renamed or removed)\.$/, ": $1")),
+        [
+          "Draft.text: renamed or removed",
+          "note.find.params.text: renamed or removed",
+          "note.add.input.text: renamed or removed",
+          "note.show.output.text: renamed or removed",
+          "NoteAdded.text: renamed or removed",
+        ],
+      );
+      return true;
+    },
+  );
+  // Something else that is not a field is explained as before.
+  const wrong = command("note.add", { access: allow.authenticated(), input: { text: "x" as any } });
+  assert.throws(
+    () => compile(service({ commands: [wrong] })),
+    /must be a field, such as f\.string/,
   );
 });
 

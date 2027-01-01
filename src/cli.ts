@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { type Diagnostic, type VardDocument, validate } from "vard-format";
 import { compile } from "./compile.ts";
@@ -20,6 +20,9 @@ const HELP = `vard: write a vard/1 backend in TypeScript
       Shows what a change means: who can do more, what breaks, what happens to data.
       Use - as one of the files to read it from what is piped in.
 
+  vard --help
+  vard --version
+
 Exit codes: 0 = fine, 1 = a check failed, 2 = wrong use or a file that cannot be read.
 `;
 
@@ -29,6 +32,72 @@ class UsageError extends Error {}
 const LEVELS: Level[] = ["review", "breaking", "data", "info"];
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const print = (d: Diagnostic) => `${d.severity} ${d.code} ${d.path || "/"}\n  ${d.message}`;
+
+/** What is at a JSON Pointer in the document. */
+function lookup(doc: unknown, path: string): unknown {
+  let here: any = doc;
+  for (const key of path.split("/").slice(1)) {
+    if (typeof here !== "object" || here === null) return undefined;
+    here = here[key.replaceAll("~1", "/").replaceAll("~0", "~")];
+  }
+  return here;
+}
+const variable = (doc: unknown, path: string): string => {
+  const found = lookup(doc, path) as { var?: unknown } | string | undefined;
+  const name = typeof found === "object" && found !== null ? found.var : found;
+  return typeof name === "string" ? name : "";
+};
+
+/**
+ * The validator speaks the format, and the author wrote the language. Where the language has a
+ * way to write what a message asks for, this names it. Only for output that people read: the
+ * form of --json is locked.
+ */
+const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> = {
+  UNKNOWN_VARIABLE: (doc, path) => {
+    const name = variable(doc, path);
+    if (!path.startsWith("/commands/") || !name.startsWith("row.")) return undefined;
+    const field = name.slice(4);
+    return `In a command, the row is the target: write "target.${field}". A rule made with allow.where for visibility must be written again with "target." for a command.`;
+  },
+  OPTIONAL_PARAM_IN_FILTER: (doc, path) =>
+    `Wrap the filter: e.given("${variable(doc, path) || "param.x"}", <the filter>). It then only counts when the param is sent.`,
+  NULLABLE_IN_FORBID: (doc, path) => {
+    const name = variable(doc, path) || "target.x";
+    return `Write forbid.where(e.and(e.notNull("${name}"), <the comparison>)). For created_by_id, forbid.owner() without a field name writes this.`;
+  },
+  HIDDEN_FIELD: (doc, path) => {
+    const name = lookup(doc, path);
+    const field = typeof name === "string" && /^\w+$/.test(name) ? `"${name}"` : "the field";
+    return `Add ${field} to open: [...] in the visibility of its entity, or give it a rule under fields: { ... }. This also holds for version, created_at, updated_at and created_by_id.`;
+  },
+  EXISTS_ALWAYS_TRUE: () =>
+    'Write the rule of the parent again inside e.exists(...), seen from this row. A function that takes the path keeps it in one place: see "A child does not follow its parent" in docs/guide.md.',
+};
+/** A diagnostic as it is printed by build and check, with what to write in the language. */
+function explain(d: Diagnostic, doc: unknown): string {
+  const hint = Object.hasOwn(HINTS, d.code) ? HINTS[d.code]!(doc, d.path) : undefined;
+  return hint ? `${print(d)}\n  In the spec: ${hint}` : print(d);
+}
+
+/** The first place in the stack that is in a file of the user: not this package, not Node.js. */
+function placeOf(err: unknown): string | undefined {
+  const own = dirname(fileURLToPath(import.meta.url)) + sep;
+  const stack = err instanceof Error && typeof err.stack === "string" ? err.stack : "";
+  for (const line of stack.split("\n")) {
+    const found = /(file:\/\/[^\s()]+?):(\d+)(?::(\d+))?\)?$/.exec(line.trim());
+    if (!found) continue;
+    let file: string;
+    try {
+      file = fileURLToPath(found[1]!);
+    } catch {
+      continue;
+    }
+    if (file.startsWith(own) || file.includes(`${sep}node_modules${sep}`)) continue;
+    return `${file}:${found[2]}${found[3] ? `:${found[3]}` : ""}`;
+  }
+  return undefined;
+}
 
 function parse(text: string, name: string): unknown {
   try {
@@ -65,13 +134,20 @@ async function build(args: string[]): Promise<number> {
   only(positionals, 1);
   const path = resolve(positionals[0] ?? "service.vard.ts");
   read(path);
-  const spec = (await import(pathToFileURL(path).href)) as { default?: any };
+  let spec: { default?: any };
+  try {
+    spec = await import(pathToFileURL(path).href);
+  } catch (err) {
+    // The spec file threw while it was loaded. The message alone does not say where.
+    const place = placeOf(err);
+    throw new UsageError(place ? `${message(err)}\nat ${place}` : message(err));
+  }
   if (!spec.default?.service) {
     throw new UsageError(`${path} must have "export default defineService({ ... })".`);
   }
   const doc = compile(spec.default);
   const { valid, errors, warnings } = validate(doc);
-  for (const d of [...errors, ...warnings]) console.error(print(d));
+  for (const d of [...errors, ...warnings]) console.error(explain(d, doc));
   if (!valid) return 1;
 
   const text = `${JSON.stringify(doc, null, 2)}\n`;
@@ -95,10 +171,11 @@ function check(args: string[]): number {
   });
   only(positionals, 1);
   const path = positionals[0] ?? "vard.json";
-  const result = validate(readDocument(path));
+  const doc = readDocument(path);
+  const result = validate(doc);
   if (values.json) console.log(JSON.stringify(result, null, 2));
   else {
-    for (const d of [...result.errors, ...result.warnings]) console.log(print(d));
+    for (const d of [...result.errors, ...result.warnings]) console.log(explain(d, doc));
     if (result.valid) console.log(`${path} is valid.`);
   }
   return result.valid ? 0 : 1;
@@ -174,7 +251,8 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (err: unknown) => {
-    console.error(`vard: ${message(err)}`);
+    // A message with several lines keeps them under each other.
+    console.error(`vard: ${message(err).replaceAll("\n", "\n      ")}`);
     process.exitCode = 2;
   },
 );

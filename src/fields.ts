@@ -1,5 +1,5 @@
 import type { EntityRef, Named } from "./builders.ts";
-import { refName } from "./refs.ts";
+import { refName, remember } from "./refs.ts";
 
 export type OnDelete = "restrict" | "cascade" | "set_null";
 export type FieldKind = "text" | "number" | "decimal" | "ref" | "other";
@@ -25,7 +25,8 @@ export class Field<K extends FieldKind = FieldKind> {
   }
 
   #with(patch: Record<string, unknown>): Field<K> {
-    return new Field<K>({ ...this.data, ...patch });
+    // A copy still knows which entity, enum or choice set it was made from.
+    return remember(new Field<K>({ ...this.data, ...patch }), this);
   }
   #limit(patch: Record<string, unknown>): Field<K> {
     return this.#with({ constraints: { ...(this.data.constraints as object), ...patch } });
@@ -94,11 +95,11 @@ export const f = {
   json: () => other("json"),
   file: (file: { accept: string[]; max_bytes: number }) =>
     new Field<"other">({ type: "file", file }),
-  enum: (type: Named<"enum"> | string) => other(refName(type, "f.enum()")),
+  enum: (type: Named<"enum"> | string) => remember(other(refName(type, "f.enum()")), type),
   /** The id of a row. On an entity the field name must end in _id, and gives a relation. */
   ref: (entity: EntityRef | string) =>
-    new Field<"ref">({ type: "uuid", target: refName(entity, "f.ref()") }),
+    remember(new Field<"ref">({ type: "uuid", target: refName(entity, "f.ref()") }), entity),
   /** The id of an option in a choice set. */
   choice: (set: Named<"choice_set"> | string) =>
-    new Field<"other">({ type: "uuid", choice_set: refName(set, "f.choice()") }),
+    remember(new Field<"other">({ type: "uuid", choice_set: refName(set, "f.choice()") }), set),
 };

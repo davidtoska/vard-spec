@@ -199,13 +199,13 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
 
   const TYPE_KEYS = ["type", "scale", "array", "choice_set"];
   const typeChanged = (old: Obj, now: Obj) => TYPE_KEYS.some((k) => !same(old[k], now[k]));
-  const typeMessage = (old: Obj, now: Obj) => {
-    const pick = (field: Obj) =>
-      TYPE_KEYS.filter((k) => field[k])
-        .map((k) => field[k])
-        .join(" ");
-    return `Was ${pick(old)}, is now ${pick(now)}.`;
+  /** The type as people write it: decimal(2), string[]. */
+  const typeName = (field: Obj) => {
+    const scale = field.scale === undefined ? "" : `(${field.scale})`;
+    const set = field.choice_set === undefined ? "" : ` (choice set ${field.choice_set})`;
+    return `${field.type}${scale}${set}${field.array ? "[]" : ""}`;
   };
+  const typeMessage = (old: Obj, now: Obj) => `Was ${typeName(old)}, is now ${typeName(now)}.`;
   const FIELD_KEYS = [
     ...TYPE_KEYS,
     "nullable",
@@ -385,28 +385,45 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
       : (entity.visibility.fields?.[field] ?? "hidden");
   const visibility = (path: string, old: Obj, now: Obj) => {
     policy(at(path, "row"), old.visibility.row, now.visibility.row);
-    const renamed = Object.keys(old.fields).some((name) => !Object.hasOwn(now.fields, name));
+    const removed = Object.keys(old.fields).filter((name) => !Object.hasOwn(now.fields, name));
     const names = (x: Obj) => [
       ...(x.visibility.open ?? []),
       ...Object.keys(x.visibility.fields ?? {}),
     ];
+    const was = (x: unknown) => (typeof x === "object" ? "had a rule of its own" : `was ${x}`);
+    const is = (x: unknown) => (typeof x === "object" ? "has a rule of its own" : `is ${x}`);
     for (const field of new Set([...names(old), ...names(now)])) {
       const [a, b] = [access(old, field), access(now, field)];
-      const p = at(at(path, "fields"), field);
-      if (typeof a === "object" && typeof b === "object") policy(p, a, b);
-      else if (a !== b) {
-        const name = (x: unknown) => (typeof x === "object" ? "has a rule of its own" : `is ${x}`);
-        const wider = b === "open" || a === "hidden";
-        // A new field shows nothing old, unless it may be an old field with a new name.
-        const isNew = !Object.hasOwn(old.fields, field) && Object.hasOwn(now.fields, field);
-        if (isNew && !renamed) report("info", "FIELD_OPENED", p, `The new field ${name(b)}.`);
-        else
+      if (typeof a === "object" && typeof b === "object") {
+        policy(at(at(path, "fields"), field), a, b);
+        continue;
+      }
+      if (a === b) continue;
+      // The place where the field is named now, or where it was named when it no longer is.
+      const named = b === "hidden" ? a : b;
+      const p = named === "open" ? at(path, "open") : at(at(path, "fields"), field);
+      const wider = b === "open" || a === "hidden";
+      const code = wider ? "ACCESS_WIDENED" : "ACCESS_NARROWED";
+      if (!Object.hasOwn(old.fields, field) && Object.hasOwn(now.fields, field)) {
+        // A new field was never hidden, and shows nothing old. But a field that is removed in the
+        // same change may be the same data with a new name, and a guess here could hide that a
+        // closed field was opened.
+        const news = `"${field}" is new, and ${is(b)}.`;
+        if (removed.length === 0) report("info", "FIELD_OPENED", p, news);
+        else {
+          const gone = removed.map((name) => `"${name}" (${was(access(old, name))})`).join(", ");
           report(
-            wider ? "review" : "info",
-            wider ? "ACCESS_WIDENED" : "ACCESS_NARROWED",
+            "review",
+            "ACCESS_WIDENED",
             p,
-            `Before: ${name(a)}. Now: ${name(b)}.`,
+            `${news} It may be a field with a new name: ${gone} is removed in the same change. If it is, check that it shows no more than before.`,
           );
+        }
+      } else if (removed.includes(field)) {
+        report(wider ? "review" : "info", code, p, `"${field}" is removed. It ${was(a)}.`);
+      } else {
+        const now = typeof b === "object" ? "now has a rule of its own" : `is now ${b}`;
+        report(wider ? "review" : "info", code, p, `"${field}" ${was(a)}, and ${now}.`);
       }
     }
     rest(path, old.visibility, now.visibility, ["row", "open", "fields"]);

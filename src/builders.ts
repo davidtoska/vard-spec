@@ -1,7 +1,7 @@
 import type { Condition } from "./conditions.ts";
 import type { Field } from "./fields.ts";
 import type { PolicyInput } from "./policy.ts";
-import { refName } from "./refs.ts";
+import { refName, remember } from "./refs.ts";
 
 export type Fields = Record<string, Field>;
 export type SystemField = "id" | "created_at" | "updated_at" | "version" | "created_by_id";
@@ -115,18 +115,12 @@ type Writable<F> = Exclude<keyof F & string, SystemField>;
 /** What a handler may change. Everything else is refused. */
 export const write = {
   /** New rows, with the fields they may be given. */
-  create: <F extends Fields>(entity: EntityRef<F> | string, ...create: Writable<F>[]): Write => ({
-    entity: refName(entity, "write.create()"),
-    create,
-  }),
-  update: <F extends Fields>(entity: EntityRef<F> | string, ...update: Writable<F>[]): Write => ({
-    entity: refName(entity, "write.update()"),
-    update,
-  }),
-  delete: (entity: EntityRef | string): Write => ({
-    entity: refName(entity, "write.delete()"),
-    delete: true,
-  }),
+  create: <F extends Fields>(entity: EntityRef<F> | string, ...create: Writable<F>[]): Write =>
+    remember({ entity: refName(entity, "write.create()"), create }, entity),
+  update: <F extends Fields>(entity: EntityRef<F> | string, ...update: Writable<F>[]): Write =>
+    remember({ entity: refName(entity, "write.update()"), update }, entity),
+  delete: (entity: EntityRef | string): Write =>
+    remember({ entity: refName(entity, "write.delete()"), delete: true as const }, entity),
 };
 
 export interface CommandInput {

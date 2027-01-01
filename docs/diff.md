@@ -2,7 +2,7 @@
 
 Every change has a level, a code, a path and a message. The levels are explained in the [guide](guide.md#reviewing-changes). The same code can have different levels: a new input is `breaking` if it must be sent, and `info` if it may be left out.
 
-`--json` gives `{ "changes": [{ "level", "code", "path", "message" }] }`. The path is a JSON Pointer to the place in the document. Messages are for people and may change at any time.
+`--json` gives `{ "changes": [{ "level", "code", "path", "message" }] }`. The path is a JSON Pointer to the place in the new document, or in the old one when the thing is removed. For a change to a list, such as `roles`, `clients` or the `open` fields of an entity, the path is the list, and the message names the item. Messages are for people and may change at any time.
 
 ## Access
 
@@ -16,6 +16,14 @@ Every change has a level, a code, a path and a message. The levels are explained
 | `ROLE_ADDED` | review | A new role gets everything that is open to all roles |
 | `ROLE_REMOVED` | breaking | A role is gone |
 | `FIELD_OPENED` | info | A new field can be read |
+
+A field that is opened has the path of where it is named: `/entities/<Entity>/visibility/open` when it is in the list of open fields, and `/entities/<Entity>/visibility/fields/<field>` when it has a rule of its own. A field that is closed has the path of where it was named in the old document.
+
+### A new field, and a field that is removed
+
+A new field that can be read is `FIELD_OPENED`, and `info`: it did not exist, so it shows nothing that was hidden.
+
+When another field of the same entity is removed in the same change, the new field is reported as `ACCESS_WIDENED`, and `review`. `vard diff` does not recognise a renamed field, and the new field may be the removed one with a new name. If the old one was hidden, its values would now be readable. The message names the fields that were removed, and says how each could be read before. Approve it when the new field is not a hidden one with a new name.
 
 ## What commands can do
 

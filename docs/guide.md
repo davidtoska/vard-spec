@@ -242,7 +242,7 @@ const doc = compile(service);
 const changes = diff(doc, compile({ ...service, roles: ["member", "admin", "guest"] }));
 ```
 
-`types`, `choice_sets`, `events`, `ports` and `extensions` may be left out. `extensions` has one key for each tool that keeps data of its own in the document. It never changes how the service behaves.
+`types`, `choice_sets`, `events`, `ports` and `extensions` may be left out. Everything that is used must be listed: an entity, enum, choice set, event or port that a field, view or command was given as an object, but that is not in its list, stops `vard build` with its name and who uses it. `extensions` has one key for each tool that keeps data of its own in the document. It never changes how the service behaves.
 
 `compile` gives the document as `vard build` writes it, without checking it. Check it with `validate` from vard-format. `diff` compares two documents that are valid, and gives the same changes as `vard diff --json`.
 
@@ -299,7 +299,7 @@ command("task.create", {
 });
 ```
 
-A caller who cannot see the project gets `404 NotFound`, the same answer as for a project that does not exist. So nobody adds a task to a project they may not see, without a rule for it in `access`.
+In `access`, `target` is then the project, not the task. A caller who cannot see the project gets `404 NotFound`, the same answer as for a project that does not exist. So nobody adds a task to a project they may not see, without a rule for it in `access`.
 
 ### System fields are hidden until you open them
 
@@ -311,6 +311,118 @@ Open `version` on every entity that has a command with `check_version: true`. Th
 entity("Note", {
   fields: { text: f.string() },
   visibility: { row: allow.owner(), open: ["text", "version", "updated_at"] },
+});
+```
+
+### An `exists` inside an `exists`
+
+The path of `e.exists` starts with `row`, `target` or the alias of an `exists` around it. To go through two lists, start the inner one at the alias of the outer one, written as text:
+
+```ts
+// True for those who work in the same department as the row.
+e.exists("row.department", "d", () =>
+  e.exists("d.employees", "peer", (peer) => e.eq(peer.user_id, "actor.id")),
+);
+```
+
+### `.optional()` and `.nullable()` give a copy
+
+Every method of a field gives a new field. The field of the entity is as it was, so an input can be looser than what is stored:
+
+```ts
+const Person = entity("Person", {
+  fields: { phone: f.string().maxLength(20) },
+  visibility: { row: allow.authenticated(), open: ["phone"] },
+});
+// May be left out of the input. Person.fields.phone is still required.
+const phone = Person.fields.phone.optional();
+```
+
+### A default follows the field into an input
+
+An entity field with `.default()` keeps the default when it is reused as an input. An input with a default is filled in when the caller leaves it out. In a command that updates, the stored value would then be set back to the default. Declare such an input again, without the default:
+
+```ts
+const Job = entity("Job", {
+  fields: { title: f.string(), active: f.bool().default(true) },
+  visibility: { row: allow.authenticated(), open: ["title", "active"] },
+});
+command("job.edit", {
+  access: allow.role("admin"),
+  // Not Job.fields.active: a caller who only sends the title would set active to true again.
+  input: { job_id: f.ref(Job), title: Job.fields.title.optional(), active: f.bool().optional() },
+  target: { entity: Job, by: "job_id" },
+  writes: [write.update(Job, "title", "active")],
+});
+```
+
+For a command that creates, the default is what you want: `active: Job.fields.active`.
+
+### `forbid.role` also stops a caller who is not signed in
+
+A caller who is not signed in has no role, so `actor.role` is `null`. The comparison is then unknown, and an unknown `forbid` forbids. This rule is open to everyone except guests, and except those who are not signed in:
+
+```ts
+access: { permit: allow.public(), forbid: forbid.role("guest") }
+```
+
+To let them through, write `forbid.where(e.and(e.notNull("actor.role"), e.eq("actor.role", "guest")))`. The same holds for `forbid.self()` and `forbid.owner("user_id")`, which compare with `actor.id`. `forbid.actorKind` is different, since every caller has a kind. `vard build` does not warn about any of this: it only warns about fields that can be `null`.
+
+### A list on the right of `e.in`
+
+`e.in` takes a list of fixed values, or a param or input that is a list. The list is on the right:
+
+```ts
+view("task.byTitle", {
+  from: Task,
+  params: { titles: f.string().array().optional() },
+  where: e.given("param.titles", e.in("row.title", "param.titles")),
+  fields: ["title"],
+});
+```
+
+### Listing clients replaces the usual ones
+
+A view or a command without `clients` is only offered to the clients with `default_exposed: true`. A client without it, such as an AI agent, never sees the command until it is listed. And `clients` is the whole list: a client for people that is left out of it loses the command.
+
+```ts
+view("task.forAll", { from: Task, clients: ["web", "assistant"], fields: ["title"] });
+```
+
+### There is no "today"
+
+`request.now` is a timestamp, and a date cannot be compared with a timestamp: `vard build` answers `TYPE_MISMATCH`. Nothing in a condition gives the date of today. Let the caller send it:
+
+```ts
+view("task.due", {
+  from: Task,
+  params: { today: f.date() },
+  where: e.lte("row.due_on", "param.today"),
+  fields: ["title"],
+});
+```
+
+A rule in `visibility` cannot read a param, so it cannot depend on the day. A field that is a timestamp, such as `created_at`, can be compared with `request.now` in a `where` and in a rule.
+
+### A rule with `row.` must be written again for a command
+
+`allow.owner("user_id")` and `allow.self()` can be used both in `visibility` and in the `access` of a command: they look at `row` in the first and at `target` in the second. A rule made with `allow.where` holds the text you wrote. `row.` is refused in a command, and `target.` in `visibility`. To have the rule in one place, make it a function of what it looks at: the name for a plain comparison, and the path for an `exists`:
+
+```ts
+const assignedTo = (subject: "row" | "target") =>
+  allow.where(e.eq(`${subject}.assignee_id`, "actor.id"));
+const inOwnProject = (path: string) =>
+  allow.where(e.exists(path, "p", (p) => e.eq(p.created_by_id, "actor.id")));
+
+entity("Job", {
+  fields: { project_id: f.ref("Project"), assignee_id: f.ref("User").nullable() },
+  visibility: { row: allow.any(assignedTo("row"), inOwnProject("row.project")) },
+});
+command("job.close", {
+  access: allow.any(assignedTo("target"), inOwnProject("target.project")),
+  input: { job_id: f.ref("Job") },
+  target: { entity: "Job", by: "job_id" },
+  writes: [write.delete("Job")],
 });
 ```
 
@@ -371,3 +483,22 @@ The changes are sorted into four levels:
 | `info` | Everything else |
 
 When it cannot prove that a rule became stricter, it asks for a review with the code `ACCESS_WIDENED`. That does not always mean that more get through: the message says when `vard diff` cannot tell, and lists the conditions that were added and removed. A renamed field looks like one that is removed and one that is new.
+
+## Reporting what was in the way
+
+An AI that writes with this language **must** open an issue when it meets one of these, and not work around it in silence:
+
+- a mistake in the language, the `vard` command or the validator,
+- a message that did not say what was wrong, or suggested something that does not exist,
+- something an application needed and the language could not say,
+- a place where this guide was wrong, or not enough.
+
+The issue goes to [vard-spec](https://github.com/davidtoska/vard-spec/issues) when it is about the language or the command, and to [vard-format](https://github.com/davidtoska/vard-format/issues) when it is about what a document can hold or what it means. Write it like this:
+
+- **One issue for each round of work**, with a heading for each finding. Look through the open issues first, and add a comment to one that already says it.
+- **Say the version**, and how large the work was: the number of entities, views and commands.
+- **Copy the message** as it was printed, and the smallest spec that gives it.
+- **Say what you needed to hear**, or what you wanted to write. Do not decide the solution.
+- **Nothing from the application that is not needed**: no names of people, no addresses, no keys and no data.
+
+An AI that cannot open an issue gives the same text to a person. Nothing is changed in the language because of one issue: they are gathered, and solved together.

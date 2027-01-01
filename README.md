@@ -6,7 +6,7 @@ The format itself lives in [vard-format](https://github.com/davidtoska/vard-form
 
 > **The goal is to freeze this repository.** At 1.0.0 the language, the `vard` command and everything in [`api.txt`](api.txt) are locked. After that there are only corrections, and additions that break nothing. A spec written then will give the same document for all of 1.x. See [stability](docs/stability.md).
 >
-> **Status: 0.2.0, a draft.** It always has the same version as vard-format, and both are frozen together. There is no generator for vard/1 yet, so a document cannot be run as a server.
+> **Status: 0.3.0, a draft.** It always has the same version as vard-format, and both are frozen together. A generator that turns a document into a running server is a separate project. This package does not need one: it writes, checks and compares documents.
 
 ## Where to start
 
@@ -60,9 +60,19 @@ Employees see their own salary, but this command can only change the phone numbe
 
 | Command | What it does |
 |---|---|
-| `vard build service.vard.ts` | Writes `vard.json`. With `--check` it only fails if the file is not up to date |
-| `vard check vard.json` | Checks a document against the standard |
-| `vard diff old.json new.json` | Shows what the difference between two documents means. See [all the codes](docs/diff.md) |
+| `vard build [service.vard.ts]` | Checks the spec and writes the document. It also prints what the validator warns about |
+| `vard check [vard.json]` | Checks a document against the standard |
+| `vard diff <old.json> <new.json>` | Shows what the difference between two documents means. See [all the codes](docs/diff.md) |
+| `vard --help`, `vard --version` | Shows the commands, or the version of the package |
+
+| Option | For | What it does |
+|---|---|---|
+| `--out <file>` | `build` | The document to write, or to compare with when `--check` is there. `vard.json` when left out |
+| `--check` | `build` | Writes nothing, and fails if the document is not up to date |
+| `--json` | `check`, `diff` | Prints JSON for tools. Its form is [locked](docs/stability.md) |
+| `--fail-on <levels>` | `diff` | Fails if a change has one of the levels, separated by commas: `review`, `breaking`, `data`, `info` |
+
+Without a file name, `build` reads `service.vard.ts` and `check` reads `vard.json`, in the folder it is run from. The exit code is 0 when all is fine, 1 when a check failed, and 2 for wrong use, a file that cannot be read, or a spec that cannot be turned into a document.
 
 In a project that has the package, run them with `npx --no-install vard` or `pnpm vard`. Without `--no-install`, npx would fetch another package called `vard` if this one was missing.
 

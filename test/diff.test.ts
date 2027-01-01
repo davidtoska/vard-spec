@@ -4,6 +4,7 @@ import { validate } from "vard-format";
 import { compile, diff } from "../src/index.ts";
 import casework from "./apps/casework.ts";
 import staff from "./apps/staff.ts";
+import { found } from "./unseen.ts";
 
 const docs = { staff: compile(staff), casework: compile(casework) };
 
@@ -12,7 +13,11 @@ const changed = (app: keyof typeof docs, edit: Edit) => {
   const after = structuredClone(docs[app]);
   edit(after);
   assert.deepEqual(validate(after).errors, []);
-  return diff(docs[app], after).map((c) => `${c.level} ${c.code} ${c.path}`);
+  const changes = diff(docs[app], after);
+  for (const c of changes) {
+    assert.ok(found(after, c.path) || found(docs[app], c.path), `${c.path} leads nowhere`);
+  }
+  return changes.map((c) => `${c.level} ${c.code} ${c.path}`);
 };
 
 test("the same document has no changes", () => {
@@ -26,7 +31,7 @@ test("every change says what it means", () => {
     [
       "staff",
       (d) => d.entities.Employee.visibility.open.push("national_id"),
-      [`review ACCESS_WIDENED ${E}/visibility/fields/national_id`],
+      [`review ACCESS_WIDENED ${E}/visibility/open`],
     ],
     [
       "staff",
@@ -131,7 +136,7 @@ test("every change says what it means", () => {
         x.visibility.open.push("ssn");
       },
       [
-        `review ACCESS_WIDENED ${E}/visibility/fields/ssn`,
+        `review ACCESS_WIDENED ${E}/visibility/open`,
         `data FIELD_REMOVED ${E}/fields/national_id`,
         `info FIELD_ADDED ${E}/fields/ssn`,
       ],
@@ -201,7 +206,7 @@ test("every change says what it means", () => {
         d.entities.Employee.fields.nick = { type: "string", nullable: true };
         d.entities.Employee.visibility.open.push("nick");
       },
-      [`info FIELD_ADDED ${E}/fields/nick`, `info FIELD_OPENED ${E}/visibility/fields/nick`],
+      [`info FIELD_ADDED ${E}/fields/nick`, `info FIELD_OPENED ${E}/visibility/open`],
     ],
     [
       "staff",
@@ -246,4 +251,107 @@ test("a changed rule says what went in and out, and does not guess the direction
     access(d).forbid.push({ op: "is_null", arg: { var: "target.title" } });
   });
   assert.equal(narrower, "Fewer get through.\nforbid, added: target.title is null");
+});
+
+const messagesOf = (app: keyof typeof docs, edit: Edit) => {
+  const after = structuredClone(docs[app]);
+  edit(after);
+  assert.deepEqual(validate(after).errors, []);
+  return diff(docs[app], after).map((c) => `${c.level} ${c.code} ${c.path}\n${c.message}`);
+};
+
+test("a new field was never hidden, also when another field is removed", () => {
+  const E = "/entities/Employee";
+  // Alone, a new open field is only news.
+  assert.deepEqual(
+    messagesOf("staff", (d) => {
+      d.entities.Employee.fields.nick = { type: "string", nullable: true };
+      d.entities.Employee.visibility.open.push("nick");
+    }),
+    [
+      `info FIELD_ADDED ${E}/fields/nick\nNew.`,
+      `info FIELD_OPENED ${E}/visibility/open\n"nick" is new, and is open.`,
+    ],
+  );
+  // With a field removed in the same change it may be that field with a new name: still a review,
+  // and the message says why.
+  const [opened, ...others] = messagesOf("staff", (d) => {
+    const x = d.entities.Employee;
+    delete x.fields.national_id;
+    x.fields.ssn = { type: "string", nullable: true };
+    x.visibility.open.push("ssn");
+  });
+  assert.match(
+    opened!,
+    new RegExp(`^review ACCESS_WIDENED ${E}/visibility/open\n"ssn" is new, and is open\\.`),
+  );
+  assert.match(opened!, /"national_id" \(was hidden\) is removed in the same change/);
+  assert.doesNotMatch(opened!, /Before/);
+  assert.equal(others.length, 2);
+  // A new field with a rule of its own is judged the same way.
+  const [ruled] = messagesOf("staff", (d) => {
+    const x = d.entities.Employee;
+    delete x.fields.national_id;
+    x.fields.ssn = { type: "string", nullable: true };
+    x.visibility.fields.ssn = { permit: [{ lit: true }], forbid: [] };
+  });
+  assert.match(
+    ruled!,
+    new RegExp(
+      `^review ACCESS_WIDENED ${E}/visibility/fields/ssn\n"ssn" is new, and has a rule of its own\\.`,
+    ),
+  );
+});
+
+test("the path of a visibility change is a place in one of the documents", () => {
+  const E = "/entities/Employee";
+  const open = (d: any) => d.entities.Employee.visibility;
+  assert.deepEqual(
+    messagesOf("staff", (d) => open(d).open.push("national_id")),
+    [`review ACCESS_WIDENED ${E}/visibility/open\n"national_id" was hidden, and is now open.`],
+  );
+  // Closed again: the place is in the old document.
+  const title = messagesOf("staff", (d) => {
+    open(d).open = open(d).open.filter((name: string) => name !== "hired_on");
+    d.views = {};
+  }).filter((line) => line.includes("/visibility/"));
+  assert.deepEqual(title, [
+    `info ACCESS_NARROWED ${E}/visibility/open\n"hired_on" was open, and is now hidden.`,
+  ]);
+  // From a rule of its own to open, and back.
+  assert.deepEqual(
+    messagesOf("staff", (d) => {
+      delete open(d).fields.salary;
+      open(d).open.push("salary");
+    }),
+    [
+      `review ACCESS_WIDENED ${E}/visibility/open\n"salary" had a rule of its own, and is now open.`,
+    ],
+  );
+  assert.deepEqual(
+    messagesOf("staff", (d) => {
+      open(d).fields.national_id = { permit: [{ lit: true }], forbid: [] };
+    }),
+    [
+      `review ACCESS_WIDENED ${E}/visibility/fields/national_id\n"national_id" was hidden, and now has a rule of its own.`,
+    ],
+  );
+});
+
+test("a type is written as a type", () => {
+  const input = (d: any) => d.commands["employee.hire"].input;
+  assert.deepEqual(
+    messagesOf("staff", (d) => {
+      input(d).name.array = true;
+    }),
+    ["breaking TYPE_CHANGED /commands/employee.hire/input/name\nWas string, is now string[]."],
+  );
+  assert.deepEqual(
+    messagesOf("staff", (d) => {
+      input(d).salary.scale = 3;
+    }),
+    [
+      "breaking TYPE_CHANGED /commands/employee.hire/input/salary\nWas decimal(2), is now decimal(3).",
+    ],
+  );
 });

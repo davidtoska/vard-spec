@@ -11,7 +11,7 @@ import {
 import { type Condition, e } from "./conditions.ts";
 import { type Field, f } from "./fields.ts";
 import { allow, toPolicy } from "./policy.ts";
-import { refName } from "./refs.ts";
+import { originOf, refName } from "./refs.ts";
 
 /** Used when the service has no User of its own. */
 const DEFAULT_USER = entity("User", {
@@ -108,8 +108,94 @@ function toEntity(def: EntityInput, where: string): Record<string, unknown> {
   };
 }
 
-/** Turns the spec into a vard/1 document. It is not validated here, see build(). */
+/** Where each kind of definition is listed in defineService. */
+const LISTS = {
+  entity: "entities",
+  enum: "types",
+  choice_set: "choice_sets",
+  event: "events",
+  port: "ports",
+} as const;
+
+/**
+ * Mistakes that the language can explain better than the validator, all of them in one go:
+ * a field that is undefined, and an object that is used without being listed in defineService.
+ * The document would only hold its name, and the validator could only say that nothing has it.
+ */
+function findMistakes(service: ServiceInput): string[] {
+  const input = service as Record<string, any>;
+  const listed = (kind: keyof typeof LISTS): any[] => {
+    const items = input[LISTS[kind]];
+    return Array.isArray(items) ? items.filter((item) => item?.__kind === kind) : [];
+  };
+  const undefinedFields: string[] = [];
+  const unlisted = new Map<object, Set<string>>();
+  /** `ref` is what the user gave: an object, or a name that the validator looks up. */
+  const use = (ref: unknown, user: string) => {
+    const kind = (ref as { __kind?: unknown } | null)?.__kind as keyof typeof LISTS;
+    const name = (ref as { name?: unknown } | null)?.name;
+    if (typeof ref !== "object" || ref === null || !Object.hasOwn(LISTS, kind)) return;
+    if (listed(kind).some((item) => item.name === name)) return;
+    unlisted.set(ref, (unlisted.get(ref) ?? new Set()).add(user));
+  };
+  const fields = (items: unknown, where: string, user: string) => {
+    if (typeof items !== "object" || items === null) return;
+    for (const [name, field] of Object.entries(items)) {
+      if (field === undefined) undefinedFields.push(`${where}.${name}`);
+      else use(originOf(field), user);
+    }
+  };
+  const each = (items: unknown, fn: (item: any, key: string) => void) => {
+    if (typeof items !== "object" || items === null) return;
+    for (const [key, item] of Object.entries(items)) if (item) fn(item, key);
+  };
+
+  for (const { name, def } of listed("entity")) {
+    fields(def?.fields, name, name);
+    each(def?.relations, (relation) => use(relation.target, name));
+  }
+  for (const { name, def } of Array.isArray(input.views) ? input.views : []) {
+    if (!def) continue;
+    use(def.from, name);
+    fields(def.params, `${name}.params`, name);
+  }
+  for (const { name, def } of Array.isArray(input.commands) ? input.commands : []) {
+    if (!def) continue;
+    fields(def.input, `${name}.input`, name);
+    fields(def.output, `${name}.output`, name);
+    use(def.target?.entity, name);
+    for (const key of ["reads", "emits", "uses_ports"]) each(def[key], (ref) => use(ref, name));
+    each(def.writes, (change) => use(originOf(change), name));
+  }
+  for (const { name, def } of listed("event")) fields(def?.payload, name, name);
+  for (const { name, def } of listed("port")) {
+    each(def?.methods, (method, key) => {
+      fields(method.input, `${name}.${key}.input`, name);
+      fields(method.output, `${name}.${key}.output`, name);
+    });
+  }
+
+  return [
+    ...undefinedFields.map(
+      (where) =>
+        `${where} is undefined. A field it was taken from may have been renamed or removed.`,
+    ),
+    ...[...unlisted].map(([ref, users]) => {
+      const { name, __kind } = ref as { name: string; __kind: keyof typeof LISTS };
+      const by = [...users].join(", ");
+      return `"${name}" is used by ${by}, and is not in ${LISTS[__kind]} of defineService.`;
+    }),
+  ];
+}
+
+/**
+ * Turns the spec into a vard/1 document. It is not validated here, see build(). Several mistakes
+ * in the spec are thrown as one error, with a line for each.
+ */
 export function compile(service: ServiceInput): VardDocument {
+  const mistakes = findMistakes(service);
+  if (mistakes.length > 0) throw new Error(mistakes.join("\n"));
+
   const {
     service: info,
     clients,

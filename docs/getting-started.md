@@ -5,7 +5,7 @@ You need Node.js 22.18 or newer. It runs TypeScript directly, so there is nothin
 ## 1. Install
 
 ```sh
-npm install --save-dev --save-exact github:davidtoska/vard-spec#v0.2.0
+npm install --save-dev --save-exact github:davidtoska/vard-spec#v0.3.0
 ```
 
 The package is not on npm yet, so it is fetched from GitHub and built on your machine. With pnpm you must first allow it to run its build. pnpm prints the line to add.
@@ -49,7 +49,7 @@ Everyone sees and edits only their own notes.
 npx --no-install vard build
 ```
 
-This checks the spec and writes `vard.json`. Try to remove `"version"` from `open`: the build stops, because the view then shows a field nobody may read.
+This checks the spec and writes `vard.json`. To write another file, add `--out build/vard.json`. Try to remove `"version"` from `open`: the build stops, because the view then shows a field nobody may read.
 
 `--no-install` makes sure that you run the installed command, and never another package that happens to be called `vard`.
 

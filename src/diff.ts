@@ -212,7 +212,10 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   // ── Fields ────────────────────────────────────────────────────────────────────────────────────
 
   const TYPE_KEYS = ["type", "scale", "array", "choice_set"];
-  const typeChanged = (old: Obj, now: Obj) => TYPE_KEYS.some((k) => !same(old[k], now[k]));
+  /** `array: false` is the same as no `array`. */
+  const typeChanged = (old: Obj, now: Obj) =>
+    Boolean(old.array) !== Boolean(now.array) ||
+    TYPE_KEYS.some((k) => k !== "array" && !same(old[k], now[k]));
   /** The type as people write it: decimal(2), string[]. */
   const typeName = (field: Obj) => {
     const scale = field.scale === undefined ? "" : `(${field.scale})`;

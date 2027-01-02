@@ -605,6 +605,13 @@ test("a stored list, the options of a set and the order of an enum", () => {
     diff(one, many).map((c) => `${c.level} ${c.code} ${c.path}`),
     [`breaking TYPE_CHANGED ${E}/fields/labels`, `data TYPE_CHANGED ${E}/fields/labels`],
   );
+  // `array: false` is the same as no `array`, on a stored field and on a value.
+  for (const edit of [
+    (d: any) => (d.entities.Task.fields.title.array = false),
+    (d: any) => (d.commands["task.create"].input.title.array = false),
+    (d: any) => (d.commands["task.create"].output.task_id.array = false),
+  ])
+    assert.deepEqual(bothWays(edit), [[], []]);
 
   const options = "info DEFAULT_CHANGED /choice_sets/category/options";
   assert.deepEqual(

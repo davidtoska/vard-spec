@@ -40,6 +40,7 @@ No new codes. [Change codes](docs/diff.md) explains each of these.
 - Other start options of a choice set are `DEFAULT_CHANGED`, and `info`.
 - `ORDER_CHANGED` for an enum says that lists sorted by it change order. It is now also given when a value is added or removed in the same change.
 - A port where only the `references` of a value are different is `TEXT_CHANGED`, and `info`.
+- `array: false` on a field or a value is the same as no `array`, and is no change. Before, it was `TYPE_CHANGED` with the same type on both sides.
 
 ### New warnings in `vard build`
 

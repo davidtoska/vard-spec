@@ -25,6 +25,30 @@ test("the same document has no changes", () => {
   for (const doc of Object.values(docs)) assert.deepEqual(diff(doc, structuredClone(doc)), []);
 });
 
+test("a field with limits can get any other type, and the other changes are still said", () => {
+  const types = {
+    int: { type: "int", constraints: { min: 1, max: 9 } },
+    float: { type: "float", constraints: { min: 1.5, max: 9.5 } },
+    decimal: { type: "decimal", scale: 2, constraints: { min: "0.50", max: "9.50" } },
+    string: { type: "string", constraints: { min_len: 1, max_len: 9 } },
+  };
+  for (const [from, was] of Object.entries(types)) {
+    for (const [to, is] of Object.entries(types)) {
+      if (from === to) continue;
+      const old = structuredClone(docs.staff) as any;
+      const now = structuredClone(docs.staff) as any;
+      old.entities.Employee.fields.grade = { ...was, nullable: true };
+      now.entities.Employee.fields.grade = { ...is, nullable: true };
+      for (const doc of [old, now]) doc.entities.Employee.visibility.open.push("grade");
+      now.entities.Employee.visibility.open.push("national_id");
+      for (const doc of [old, now]) assert.deepEqual(validate(doc).errors, [], `${from} to ${to}`);
+      const codes = diff(old, now).map((c) => c.code);
+      assert.ok(codes.includes("ACCESS_WIDENED"), `${from} to ${to}: ${codes}`);
+      assert.ok(codes.includes("LIMITS_CHANGED"), `${from} to ${to}: ${codes}`);
+    }
+  }
+});
+
 test("every change says what it means", () => {
   const E = "/entities/Employee";
   const cases: [keyof typeof docs, Edit, string[]][] = [

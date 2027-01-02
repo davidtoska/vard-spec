@@ -321,8 +321,11 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     const stricter = Object.keys(b).some((key) => {
       if (a[key] === undefined) return true;
       if (key === "pattern") return a[key] !== b[key];
+      // A limit is a text for a decimal and a number for the rest, and the type may have changed.
       const order =
-        typeof b[key] === "string" ? compareDecimals(b[key], a[key]) : Math.sign(b[key] - a[key]);
+        typeof a[key] === "string" && typeof b[key] === "string"
+          ? compareDecimals(b[key], a[key])
+          : Math.sign(Number(b[key]) - Number(a[key]));
       return key.startsWith("min") ? order > 0 : order < 0;
     });
     report(

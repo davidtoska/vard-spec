@@ -467,7 +467,7 @@ view("application.mine", {
 
 The same holds in the `where` of an include, for the fields of a related row in an `e.exists`, and for the reference that leads to it.
 
-`vard build` warns when the rules alone show it: a role may see the rows, may never read a field in the `where`, and can therefore never get a row. The warning names the view, the role and the field. There are two ways out:
+`vard build` warns when the rules alone show it: a role may see the rows, may never read a field in the `where`, and can therefore never get a row. A view or an include with only [`totals`](#counting-and-summing), `fields: []`, still gives its one row, and every number in it is zero. The warning says which of the two it is, and names the view, the role and the field. There are two ways out:
 
 - **The view is for them:** let them read the field.
 - **The view is not for them:** say who it is for, `where: [e.eq("actor.role", "recruiter"), ...]`. It is then also gone from [their menu](#a-list-for-some-roles).
@@ -859,6 +859,117 @@ command("booking.create", {
 
 [Rules about status and time](https://github.com/davidtoska/vard-format/blob/main/docs/patterns.md) in vard-format has the whole of it, with a command that moves a booking and what happens with two requests at once. It also shows which status may follow which.
 
+### Lines are entered one at a time
+
+An input is one value, or a list of values of one type. It cannot be a list of objects, so an order cannot be sent together with its lines. `f.json()` takes them, and nothing in them is checked.
+
+Let the order start as a draft instead. One command makes it, one adds a line, and the last one sends it:
+
+```ts
+const OrderStatus = enumType("OrderStatus", ["draft", "sent"]);
+entity("Order", {
+  fields: {
+    title: f.string().length(1, 120),
+    status: f.enum(OrderStatus).default("draft"),
+    lines_changed_at: f.timestamp().nullable(),
+  },
+  relations: { lines: hasMany("OrderLine", "order_id") },
+  visibility: {
+    // Only the one who made it sees a draft.
+    row: allow.any(
+      allow.owner(),
+      allow.all(allow.role("approver"), allow.where(e.neq("row.status", "draft"))),
+    ),
+    open: ["title", "status"],
+  },
+});
+entity("OrderLine", {
+  fields: {
+    order_id: f.ref("Order").onDelete("cascade"),
+    text: f.string().length(1, 200),
+    quantity: f.int().min(1),
+  },
+  visibility: {
+    // The rule of the order, seen from the line.
+    row: allow.where(
+      e.exists("row.order", "o", (o) =>
+        e.or(
+          e.eq(o.created_by_id, "actor.id"),
+          e.and(e.eq("actor.role", "approver"), e.neq(o.status, "draft")),
+        ),
+      ),
+    ),
+    open: ["order_id", "text", "quantity", "created_at"],
+  },
+});
+
+const NotDraft = { status: 409, when: e.neq("target.status", "draft") };
+const order = { entity: "Order", by: "order_id" };
+
+command("order.create", {
+  access: allow.authenticated(),
+  input: { title: f.string().length(1, 120) },
+  output: { order_id: f.ref("Order") },
+  writes: [write.create("Order", "title")],
+});
+command("order.addLine", {
+  access: allow.owner(),
+  input: { order_id: f.ref("Order"), text: f.string().length(1, 200), quantity: f.int().min(1) },
+  target: order,
+  errors: { NotDraft },
+  // The handler also sets lines_changed_at, so that the order cannot be sent at the same time.
+  writes: [
+    write.create("OrderLine", "order_id", "text", "quantity"),
+    write.update("Order", "lines_changed_at"),
+  ],
+});
+command("order.removeLine", {
+  access: allow.owner(),
+  input: { order_id: f.ref("Order"), line_id: f.ref("OrderLine") },
+  target: order,
+  errors: {
+    NotDraft,
+    // Without it, a line of another order could be removed.
+    NoSuchLine: {
+      status: 422,
+      when: e.not(e.exists("target.lines", "l", (l) => e.eq(l.id, "input.line_id"))),
+    },
+  },
+  writes: [write.delete("OrderLine"), write.update("Order", "lines_changed_at")],
+});
+command("order.send", {
+  access: allow.owner(),
+  input: { order_id: f.ref("Order") },
+  target: order,
+  errors: {
+    NotDraft,
+    NoLines: {
+      status: 409,
+      when: e.not(e.exists("target.lines", "l", (l) => e.notNull(l.id))),
+    },
+  },
+  writes: [write.update("Order", "status")],
+});
+view("order.get", {
+  from: "Order",
+  params: { order_id: f.ref("Order") },
+  where: e.eq("row.id", "param.order_id"),
+  fields: ["id", "title", "status"],
+  include: {
+    lines: {
+      fields: ["id", "text", "quantity"],
+      sort_by: [{ field: "created_at", dir: "asc" }],
+      // 50 when left out, and the rest is then missing without a word.
+      limit: 200,
+    },
+  },
+});
+```
+
+- **Every command about a line has the order as its target, and changes it.** The target is protected against changes until a command is done, so no line is added or removed while the order is being sent. With the line as the target, or without the change, a line could be removed after `order.send` has looked for it. A command that changes a line is written as `order.removeLine`.
+- **What a whole order must have is a `when` of the last command.** That every line has a price is one more: `e.exists("target.lines", "l", (l) => e.isNull(l.price))`.
+- **Each command is stored by itself.** A user who stops halfway leaves a draft. Show people their drafts, and give them a command that deletes one. The lines go with it, because of `cascade`.
+
 ### `.optional()` and `.nullable()` give a copy
 
 Every method of a field gives a new field. The field of the entity is as it was, so an input can be looser than what is stored:
@@ -1005,7 +1116,7 @@ These are warnings that only `vard build` gives, and they do not change the exit
 - a `time_zone` that Node.js does not know,
 - an input with a default, in a command that [updates the field of the same name](#a-default-follows-the-field-into-an-input) on its target,
 - `allow.self()` on another entity than `User`, and `allow.owner(field)` on a field that does not refer to `User`,
-- a `where` that [never gives a row to a role](#a-filter-on-a-field-the-caller-may-not-read), because of a field it may not read,
+- a `where` that [never gives a row to a role](#a-filter-on-a-field-the-caller-may-not-read), or only totals of zero, because of a field it may not read,
 - a [field name without `row.`](#conditions) first in a comparison.
 
 When the same message holds for several places, `vard build` prints it once, with the other places under it. One wrong letter in a rule that twenty commands share is one message with twenty places.

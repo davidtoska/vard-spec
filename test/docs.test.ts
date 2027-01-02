@@ -75,6 +75,7 @@ const RECIPES: Record<string, string> = {
     });`,
   "### A rule that reads the caller's own row": "",
   "### Two bookings may not overlap": "",
+  "### Lines are entered one at a time": "",
   "### A filter on a field the caller may not read": "",
 };
 

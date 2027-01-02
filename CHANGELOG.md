@@ -55,7 +55,7 @@ They do not change the exit code.
 - A command that has an input with a default, and updates the field of the same name on its target: a caller who leaves it out sets the stored value back.
 - `allow.self()` and `forbid.self()` on another entity than `User`, and `allow.owner(field)` and `forbid.owner(field)` on a field that does not refer to `User`.
 
-- A `where` of a view or an include that can never give a row to a role that may see the rows, because it reads a field that the role may never read. Such a field is `null` there, and the list was empty without a word. Nothing is said when a rule depends on the row.
+- A `where` of a view or an include that no row can ever fit for a role that may see the rows, because it reads a field that the role may never read. Such a field is `null` there, and the list was empty without a word. With only `totals` and `fields: []`, there is still one row, and the warning says that its totals are always zero. Nothing is said when a rule depends on the row.
 - The name of a field without `row.` in front, first in a comparison with a variable: `e.contains("receiver", "param.q")` compared with that word.
 
 An include without `fields`, and a view that sorts by `"student.name"`, get a line that says what to write. `NULLABLE_IN_FORBID` for the `when` of an error gets a line that starts with `In the spec:`.
@@ -101,7 +101,7 @@ A field name without `row.` in front, such as `e.contains("receiver", "param.q")
 
 ### Documentation
 
-- New in the guide: where a rule goes, counting and summing, two counts of the same rows, a list for some roles, today, defaults that are the day or the time, stored lists, the order of an enum, the options a set starts with, and `f.ref` on an input. The section "There is no today" is gone.
+- New in the guide: where a rule goes, counting and summing, two counts of the same rows, a list for some roles, today, defaults that are the day or the time, stored lists, the order of an enum, the options a set starts with, `f.ref` on an input, and how to enter lines one at a time with a draft, since an order cannot be sent together with its lines. The section "There is no today" is gone.
 - The guide says that `vard build` warns with `CLIENT_ALWAYS_DENIED`. It said that nothing warns about `forbid.role` and callers who are not signed in.
 - New in the guide: `.length(20)` means at least 20, what `.pattern()` takes, the form of a date and a timestamp, the three rules for a decimal text, the three values of `.onDelete()`, the fields and the addresses of the options of a choice set, what breaks an invariant and what does not, that `allow.self()` only has a meaning on `User`, one rule or `{ permit, forbid }`, what a variable is, that `e.contains` and `e.startsWith` do not tell capital letters apart, that a related row the caller may not see is `null` in an include, what `allow_hidden` costs, and the values of `auth` and `actor_kind`.
 
@@ -111,25 +111,33 @@ A field name without `row.` in front, such as `e.contains("receiver", "param.q")
 
 ### The open questions, answered
 
-These are the questions that came with issues 4 to 7.
+These are the questions that came with issues 4 to 7, and those under 0.3.0 that have an answer now. [Why it is like this](docs/decisions.md) has the reasons.
 
 **Settled:**
 
 - **A text written as a path stays refused** in a comparison. In a list, only what starts exactly as a variable is refused.
 - **A warning for `allow.self()` on another entity than `User`, for `allow.owner` on a field that does not refer to `User`, and for an input with a default that a command updates:** `vard build` gives them, see above.
+- **A warning for the name of a field first in a comparison,** as in `e.contains("receiver", "param.q")`: `vard build` gives it, see above.
 
 **Declined, with what to do instead:**
 
 - **`.minLength()`:** `.length(20)` keeps its meaning, "at least 20", and the guide explains it.
 - **Another exit code for `vard diff`:** give `--fail-on review`.
+- **A warning for a client that can never get an include:** a public page that shows more to those who are signed in is right. The guide says that nothing warns.
+- **A condition on "the row in question"** (0.3.0): write a function of the name or the path, as the guide shows.
+- **A helper for "visible when its parent is"** (0.3.0): write the rule of the parent as a function that takes the path.
+- **Stricter types for names** of roles, clients, inputs and related fields (0.3.0): `vard build` names each wrong one, with what it should have been.
 
-**Left for later, since each can be added without breaking anything:**
+**Left for later, since it can be added without breaking anything:**
 
-- A warning for a text on the left of a comparison that is the name of a field, as in `e.contains("receiver", "param.q")`.
-- A warning for a client that can never get an include.
 - The package on npm, so that pnpm does not ask for a line with the commit at every version.
 
-The questions under 0.3.0 are still open, and nothing is changed for them. They ask for a new export, a stricter type, or another level in `vard diff`.
+**Still open, from 0.3.0,** and nothing is changed for them:
+
+- The level in `vard diff` of `on_delete` that becomes `restrict`, and of a new open field together with a removed one that was open.
+- `forbid.owner(field)` for a field that can be `null`.
+- A type error for an object that is not listed in `defineService`.
+- A generator as an idea in the roadmap.
 
 ## 0.3.0 (2027-01-01)
 

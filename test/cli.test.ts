@@ -667,6 +667,22 @@ export default defineService({
   // A caller who can see no related row at all is not stopped by a field.
   assert.deepEqual(build(own, people(through, '"open"')), []);
 
+  // With only totals there is always one row, and the numbers in it are zero.
+  const totals = `totals: { n: { op: "count" } }`;
+  const counted = (fields: string) =>
+    `view_("application.count", e.eq("row.user_id", "actor.id"), { fields: [${fields}], ${totals} })`;
+  const reads = 'to the roles "manager", "candidate": its where reads Application.user_id';
+  assert.deepEqual(build(recruiter, counted("")), [
+    `application.count always gives totals of zero ${reads}`,
+  ]);
+  assert.deepEqual(build(recruiter, counted('"text"')), [
+    `application.count never gives a row ${reads}`,
+  ]);
+  const countedInside = `view("user.count", { from: User, clients: ["web"], fields: ["name"], include: { applications: { fields: [], where: e.eq("row.note", "x"), ${totals} } } })`;
+  assert.deepEqual(build(own, countedInside), [
+    'user.count.include.applications always gives totals of zero to the roles "manager", "candidate": its where reads Application.note',
+  ]);
+
   // In an include, only those who get to it are named.
   const include = (where: string) =>
     `view("user.list", { from: User, clients: ["web", "open"], fields: ["name"], include: { applications: { fields: ["id"], where: ${where} } } })`;

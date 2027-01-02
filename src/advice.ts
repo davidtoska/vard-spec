@@ -72,14 +72,15 @@ export function advice(doc: VardDocument): string[] {
       `${where} compares the word "${word}" with ${other}, and there is a field with that name. To read the field, write ${write}. To compare with the word itself, write it last.`,
     );
   }
-  for (const { where, fields, roles } of emptyFor(doc)) {
+  for (const { where, onlyTotals, fields, roles } of emptyFor(doc)) {
     const named = roles.filter((role) => role !== null).map((role) => `"${role}"`);
     const callers = [
       ...(named.length > 0 ? [`the role${named.length > 1 ? "s" : ""} ${named.join(", ")}`] : []),
       ...(roles.includes(null) ? ["callers who are not signed in"] : []),
     ];
+    const gives = onlyTotals ? "always gives totals of zero to" : "never gives a row to";
     lines.push(
-      `${where} never gives a row to ${callers.join(" and ")}: its where reads ${fields.join(" and ")}, which they may not read, and a field that may not be read is null there. Let them read it, with a rule under fields: { ... } in the visibility of the entity. If this is not for them, say who it is for in the where, such as e.in("actor.role", ["<role>"]).`,
+      `${where} ${gives} ${callers.join(" and ")}: its where reads ${fields.join(" and ")}, which they may not read, and a field that may not be read is null there. Let them read it, with a rule under fields: { ... } in the visibility of the entity. If this is not for them, say who it is for in the where, such as e.in("actor.role", ["<role>"]).`,
     );
   }
 

@@ -86,9 +86,11 @@ function callersOf(doc: VardDocument, clients: string[]): Caller[] {
   });
 }
 
-/** A `where` that gives no rows to some callers, only because of fields that they may not read. */
+/** A `where` that no row fits for some callers, only because of fields that they may not read. */
 export interface Empty {
   where: string;
+  /** Only totals, so the answer is one row with zeros, and not an empty list. */
+  onlyTotals: boolean;
   /** As `Entity.field`. */
   fields: string[];
   /** The roles, and null for a caller who is not signed in. */
@@ -161,10 +163,11 @@ export function emptyFor(doc: VardDocument): Empty[] {
       inside = callers.filter((c) => canMatch(node.where, entity, c, () => true));
       // The same role from another client may get rows.
       for (const { role } of inside) stopped.delete(role);
+      const onlyTotals = node.totals !== undefined && node.fields.length === 0;
       const groups = new Map<string, Empty>();
       for (const [role, fields] of stopped) {
         const key = fields.join();
-        const group = groups.get(key) ?? { where: place, fields, roles: [] };
+        const group = groups.get(key) ?? { where: place, onlyTotals, fields, roles: [] };
         group.roles.push(role);
         groups.set(key, group);
       }

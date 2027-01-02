@@ -14,6 +14,7 @@ import {
   entity,
   enumType,
   event,
+  type Field,
   f,
   forbid,
   hasMany,
@@ -698,6 +699,32 @@ test("the types catch wrong field names", () => {
   // @ts-expect-error there is no such field to sum
   view("x", { from: Note, fields: [], totals: { sum: { op: "sum", field: "txt" } } });
   view("x", { from: "Note", fields: [], totals: { sum: { op: "sum", field: "any_name" } } });
+
+  const Deal = entity("Deal", {
+    fields: {
+      stage: f.string().nullable(),
+      closed: f.bool(),
+      note_id: f.ref(Note),
+      amount: f.decimal(2).min("0.00").nullable(),
+      units: f.int().default(1),
+    },
+    visibility: { row: allow.owner() },
+  });
+  const sum = (field: "amount" | "units" | "version") =>
+    view("x", { from: Deal, fields: [], totals: { sum: { op: "sum", field } } });
+  sum("amount");
+  // A field whose kind the types do not know is left to vard build.
+  const loose: Field = f.int();
+  const Loose = entity("Loose", { fields: { loose }, visibility: { row: allow.owner() } });
+  view("x", { from: Loose, fields: [], totals: { sum: { op: "sum", field: "loose" } } });
+  // @ts-expect-error a text cannot be summed
+  view("x", { from: Deal, fields: [], totals: { sum: { op: "sum", field: "stage" } } });
+  // @ts-expect-error a bool cannot be summed
+  view("x", { from: Deal, fields: [], totals: { sum: { op: "sum", field: "closed" } } });
+  // @ts-expect-error an id cannot be summed
+  view("x", { from: Deal, fields: [], totals: { sum: { op: "sum", field: "note_id" } } });
+  // @ts-expect-error a system field other than version cannot be summed
+  view("x", { from: Deal, fields: [], totals: { sum: { op: "sum", field: "created_at" } } });
 
   // @ts-expect-error there is no such field
   view("x", { from: Note, fields: ["txt"] });

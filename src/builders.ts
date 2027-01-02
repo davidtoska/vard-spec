@@ -6,6 +6,11 @@ import { noteDefined, refName, remember } from "./refs.ts";
 export type Fields = Record<string, Field>;
 export type SystemField = "id" | "created_at" | "updated_at" | "version" | "created_by_id";
 type FieldName<F> = (keyof F & string) | SystemField;
+/** Without the fields that are known not to be numbers. A float and a list are not told apart. */
+type NumberName<F extends Fields> =
+  | { [K in keyof F & string]: F[K] extends Field<"text" | "ref" | "other"> ? never : K }[keyof F &
+      string]
+  | "version";
 
 export interface Named<Kind extends string> {
   readonly __kind: Kind;
@@ -79,7 +84,7 @@ export const choiceSet = (name: string, def: ChoiceSetInput): ChoiceSetRef =>
 // ── Views ───────────────────────────────────────────────────────────────────────────────────────
 
 /** A number made of many rows. The rows with the same values in `fields` are one group. */
-export type Total<F extends Fields> = { op: "count" } | { op: "sum"; field: FieldName<F> };
+export type Total<F extends Fields> = { op: "count" } | { op: "sum"; field: NumberName<F> };
 export interface IncludeInput {
   /** Empty only together with `totals`: then everything is one group. */
   fields: string[];

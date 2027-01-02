@@ -960,7 +960,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
           }
         },
       });
-      rest(p, withoutReferences(a), withoutReferences(b), []);
+      rest(p, portValues(a), portValues(b), []);
     },
   });
 
@@ -968,10 +968,15 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   return changes.sort((x, y) => order.indexOf(x.level) - order.indexOf(y.level));
 }
 
-/** A port as it is without what its ids belong to, which is reported on its own. */
-function withoutReferences(port: Obj): Obj {
+/**
+ * A port to compare as a whole. Without what its ids belong to, which is reported on its own, and
+ * without `array: false` and the like, which are the same as nothing. `default: false` is a value.
+ */
+function portValues(port: Obj): Obj {
+  const FLAGS = ["array", "nullable", "optional"];
+  const value = (x: Obj) => omit(x, ["references", ...FLAGS.filter((key) => x[key] === false)]);
   const fields = (items: Obj) =>
-    Object.fromEntries(Object.entries(items).map(([name, x]) => [name, omit(x, ["references"])]));
+    Object.fromEntries(Object.entries(items).map(([name, x]) => [name, value(x)]));
   const methods = Object.entries(port.methods as Obj).map(([name, method]) => [
     name,
     { ...method, input: fields(method.input), output: fields(method.output) },

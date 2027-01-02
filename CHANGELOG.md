@@ -27,7 +27,7 @@ The language, `vard diff` and the documentation for everything that is new in va
 | `f.string().array()` on an entity | A stored list. Before, it stopped the build |
 | `options: [{ key: "road", label: "Road" }]` in `choiceSet` | What the set starts with |
 
-The editor knows the names of the totals in `sort_by`, and the fields that can be summed. New type: `Total`.
+In `totals` of a view, the editor refuses a sum of a field that is not a number. It does not know that a `float` or a list cannot be summed, and in an include it knows no field names: `vard build` refuses those, with `INVALID_TOTAL` or `UNKNOWN_FIELD`. In `sort_by` of a view, the editor knows the names of the totals. New type: `Total`.
 
 ### `vard diff` for what is new
 
@@ -40,7 +40,7 @@ No new codes. [Change codes](docs/diff.md) explains each of these.
 - Other start options of a choice set are `DEFAULT_CHANGED`, and `info`.
 - `ORDER_CHANGED` for an enum says that lists sorted by it change order. It is now also given when a value is added or removed in the same change.
 - A port where only the `references` of a value are different is `TEXT_CHANGED`, and `info`.
-- `array: false` on a field or a value is the same as no `array`, and is no change. Before, it was `TYPE_CHANGED` with the same type on both sides.
+- `array: false` on a field or a value is the same as no `array`, and is no change. Before, it was `TYPE_CHANGED` with the same type on both sides. On a value of a port, `array`, `nullable` and `optional` that are `false` are no change either. Before, they were `CHANGED`, and `review`.
 
 ### New warnings in `vard build`
 

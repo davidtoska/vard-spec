@@ -5,6 +5,9 @@ import type { PolicyInput } from "./policy.ts";
 export type Fields = Record<string, Field>;
 export type SystemField = "id" | "created_at" | "updated_at" | "version" | "created_by_id";
 type FieldName<F> = (keyof F & string) | SystemField;
+type NumberName<F extends Fields> = {
+    [K in keyof F & string]: F[K] extends Field<"text" | "ref" | "other"> ? never : K;
+}[keyof F & string] | "version";
 export interface Named<Kind extends string> {
     readonly __kind: Kind;
     readonly name: string;
@@ -63,7 +66,7 @@ export type Total<F extends Fields> = {
     op: "count";
 } | {
     op: "sum";
-    field: FieldName<F>;
+    field: NumberName<F>;
 };
 export interface IncludeInput {
     fields: string[];

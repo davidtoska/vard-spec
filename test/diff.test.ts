@@ -577,6 +577,17 @@ test("what an id belongs to changes no behaviour on a value, and does on a store
     "review CHANGED /ports/Mail/methods",
     said,
   ]);
+  // A flag that is false is the same as none. One that is true, and a default of false, are not.
+  for (const flag of ["array", "nullable", "optional"]) {
+    const [off, on] = [{ to: { ...uuid.to, [flag]: false } }, { to: { ...uuid.to, [flag]: true } }];
+    assert.deepEqual([levels(uuid, off), levels(off, uuid)], [[], []], flag);
+    const review = ["review CHANGED /ports/Mail/methods"];
+    assert.deepEqual([levels(off, on), levels(on, off)], [review, review], flag);
+  }
+  assert.deepEqual(
+    levels({ urgent: { type: "bool" } }, { urgent: { type: "bool", default: false } }),
+    ["review CHANGED /ports/Mail/methods"],
+  );
   assert.deepEqual(
     bothWays((d) => {
       d.entities.Task.fields.owner_id.references = "Project";

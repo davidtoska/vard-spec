@@ -52,7 +52,7 @@ const Project = entity("Project", {
     tasks: hasMany("Task", "project_id"),
     open_tasks: hasMany("Task", "project_id"),
   },
-  visibility: { row: allow.public(), open: ["name"] },
+  visibility: { row: allow.public(), open: ["name", "created_by_id"] },
 });
 
 const ownerOrAdmin = allow.any(admin, allow.owner("owner_id"));
@@ -140,6 +140,14 @@ const views = [
       },
     },
   }),
+  view("project.byCreator", {
+    description: "A caller without credentials sees the id of a creator, but not the User.",
+    from: Project,
+    clients: ["web", "public"],
+    fields: ["created_by_id"],
+    totals: { projects: { op: "count" } },
+    include: { created_by: { fields: ["name"] } },
+  }),
   view("project.tasks", {
     from: Project,
     fields: ["name"],
@@ -180,6 +188,12 @@ const views = [
     fields: ["owner_id"],
     totals: { tasks: { op: "count" } },
     include: { owner: { fields: ["name"] } },
+  }),
+  view("task.byCategory", {
+    from: Task,
+    fields: ["category_id"],
+    totals: { tasks: { op: "count" } },
+    include: { category: { fields: ["key", "label"] } },
   }),
   view("task.total", {
     from: Task,

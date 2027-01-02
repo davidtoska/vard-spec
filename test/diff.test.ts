@@ -599,6 +599,70 @@ test("what an id belongs to changes no behaviour on a value, and does on a store
   );
 });
 
+test("a text that only explains is info when it is added, changed and removed", () => {
+  const base: any = structuredClone(docs.planner);
+  const value = () => ({ type: "string" });
+  base.ports = {
+    Mail: {
+      // A value may be named description, and is then no text.
+      methods: { send: { input: { to: value(), description: value() }, output: { id: value() } } },
+    },
+  };
+  const send = "/ports/Mail/methods/send";
+  const places = [
+    "/service",
+    "/types/Priority",
+    "/choice_sets/category",
+    "/entities/Task",
+    "/entities/Task/fields/title",
+    "/views/task.list",
+    "/views/task.planned/params/to",
+    "/commands/task.create",
+    "/commands/task.create/input/title",
+    "/commands/task.create/output/task_id",
+    "/events/TaskFinished",
+    "/events/TaskFinished/payload/task_id",
+    "/ports/Mail",
+    send,
+    `${send}/input/to`,
+    `${send}/output/id`,
+  ];
+  const levels = (a: any, b: any) => diff(a, b).map((c) => `${c.level} ${c.code} ${c.path}`);
+  for (const place of places) {
+    const [without, one, two] = [undefined, "One.", "Two."].map((description) => {
+      const doc = structuredClone(base);
+      let here = doc;
+      for (const key of place.split("/").slice(1)) here = here[key];
+      delete here.description;
+      if (description) here.description = description;
+      assert.deepEqual(validate(doc).errors, [], place);
+      return doc;
+    });
+    const info = [`info TEXT_CHANGED ${place}/description`];
+    assert.deepEqual(levels(without, one), info, `added to ${place}`);
+    assert.deepEqual(levels(one, two), info, `changed in ${place}`);
+    assert.deepEqual(levels(two, without), info, `removed from ${place}`);
+  }
+  // Everything else about a port is still a review, also together with a text.
+  const review = (edit: Edit) => {
+    const doc = structuredClone(base);
+    edit(doc.ports.Mail.methods);
+    assert.deepEqual(validate(doc).errors, []);
+    for (const changes of [levels(base, doc), levels(doc, base)])
+      assert.ok(changes.includes("review CHANGED /ports/Mail/methods"), edit.toString());
+  };
+  review((m) => delete m.send.input.description);
+  review((m) => {
+    m.send.input.description.type = "int";
+  });
+  review((m) => {
+    m.send.input.to = { type: "string", optional: true, description: "Who gets it." };
+  });
+  review((m) => {
+    m.sendLater = { description: "Later.", input: {}, output: {} };
+  });
+});
+
 test("a stored list, the options of a set and the order of an enum", () => {
   const E = "/entities/Task";
   assert.deepEqual(

@@ -44,6 +44,7 @@ No new codes. [Change codes](docs/diff.md) explains each of these.
 - A view that starts or stops giving totals is `TYPE_CHANGED`, and one more field to group by is `OUTPUT_ADDED`, both `breaking`.
 - Other start options of a choice set are `DEFAULT_CHANGED`, and `info`.
 - `ORDER_CHANGED` for an enum says that lists sorted by it change order. It is now also given when a value is added or removed in the same change.
+- A description that is added or removed is `TEXT_CHANGED`, and `info`, as one that is changed. Before, it was `CHANGED`, and `review`, on everything but the service and a field. In a port, this also holds for the description of a method and of its values, where a changed one was `review` too.
 - A port where only the `references` of a value are different is `TEXT_CHANGED`, and `info`.
 - `array: false` on a field or a value is the same as no `array`, and is no change. Before, it was `TYPE_CHANGED` with the same type on both sides. On a value of a port, `array`, `nullable` and `optional` that are `false` are no change either. Before, they were `CHANGED`, and `review`.
 
@@ -52,7 +53,7 @@ No new codes. [Change codes](docs/diff.md) explains each of these.
 They do not change the exit code.
 
 - A `time_zone` that Node.js does not know.
-- A command that has an input with a default, and updates the field of the same name on its target: a caller who leaves it out sets the stored value back.
+- A command that has an input with a default, and updates the field of the same name on its target: a caller who leaves it out sets the stored value back. Nothing is said when the default is `request.today` or `request.now`, as in a command that finishes something, unless the field itself has such a default. The warning then says that the stored value becomes the day or the time of the request.
 - `allow.self()` and `forbid.self()` on another entity than `User`, and `allow.owner(field)` and `forbid.owner(field)` on a field that does not refer to `User`.
 
 - A `where` of a view or an include that no row can ever fit for a role that may see the rows, because it reads a field that the role may never read. Such a field is `null` there, and the list was empty without a word. With only `totals` and `fields: []`, there is still one row, and the warning says that its totals are always zero. Nothing is said when a rule depends on the row.
@@ -107,7 +108,7 @@ A field name without `row.` in front, such as `e.contains("receiver", "param.q")
 
 ### Tests
 
-- `planner`, the third app of the standard's conformance tests, is written in the language, and gives exactly the same document. `staff` and `casework` have the two commands that are new there.
+- `planner`, the third app of the standard's conformance tests, is written in the language, and gives exactly the same document. That includes an input and an output named `constructor`. `staff` and `casework` have the two commands that are new there.
 
 ### The open questions, answered
 

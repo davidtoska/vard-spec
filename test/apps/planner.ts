@@ -386,6 +386,7 @@ const commands = [
       later: f.date().default(e.today(7)),
       before: f.date().default(e.today(-7)),
       at: f.timestamp().default("request.now"),
+      constructor: f.string().optional(),
     },
     output: {
       project_id: f.ref(Project),
@@ -393,6 +394,7 @@ const commands = [
       later: f.date(),
       before: f.date(),
       at: f.timestamp(),
+      constructor: f.string().optional(),
     },
   }),
   command("probe.limits", {

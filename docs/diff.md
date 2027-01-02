@@ -129,5 +129,5 @@ A view, or an include, that starts or stops giving totals answers with other row
 | `EVENT_REMOVED` | breaking | An event is gone |
 | `PORT_ADDED` | info | A new port |
 | `PORT_REMOVED` | info | A port is gone |
-| `TEXT_CHANGED` | info | A name, label or description, or which entity the id in a param, input, output, payload or port value is said to belong to |
+| `TEXT_CHANGED` | info | A name, label or description that is new, changed or gone, wherever it is, or which entity the id in a param, input, output, payload or port value is said to belong to |
 | `CHANGED` | review | Another time zone, a total that is made of something else, and anything that has no code of its own |

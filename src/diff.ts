@@ -149,21 +149,20 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     }
   };
   /** Keys nobody has described above. Better one question too many than an access rule unseen. */
-  const rest = (path: string, old: Obj, now: Obj, known: string[]) =>
+  const rest = (path: string, old: Obj, now: Obj, known: string[]) => {
+    // A text only explains, so it is safe to add, change and remove.
+    const say = (name: string, p: string, message: string) =>
+      ["description", "label", "name"].includes(name)
+        ? report("info", "TEXT_CHANGED", p, message)
+        : report("review", "CHANGED", p, message);
     each(path, omit(old, known), omit(now, known), {
-      added: (v, p) => report("review", "CHANGED", p, `Is now ${show(v)}.`),
-      removed: (v, p) => report("review", "CHANGED", p, `Was ${show(v)} and is removed.`),
+      added: (v, p, name) => say(name, p, `Is now ${show(v)}.`),
+      removed: (v, p, name) => say(name, p, `Was ${show(v)} and is removed.`),
       both: (a, b, p, name) => {
-        if (same(a, b)) return;
-        const text = name === "description" || name === "label" || name === "name";
-        report(
-          text ? "info" : "review",
-          text ? "TEXT_CHANGED" : "CHANGED",
-          p,
-          `Was ${show(a)}, is now ${show(b)}.`,
-        );
+        if (!same(a, b)) say(name, p, `Was ${show(a)}, is now ${show(b)}.`);
       },
     });
+  };
 
   const isPerson = (doc: VardDocument, client: string) =>
     doc.clients[client]?.actor_kind === "user";
@@ -955,8 +954,14 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     both: (a, b, p) => {
       each(at(p, "methods"), a.methods, b.methods, {
         both: (x, y, q) => {
+          text(q, x, y);
           for (const key of ["input", "output"]) {
-            each(at(q, key), x[key], y[key], { both: (s, t, r) => references(r, s, t) });
+            each(at(q, key), x[key], y[key], {
+              both: (s, t, r) => {
+                text(r, s, t);
+                references(r, s, t);
+              },
+            });
           }
         },
       });
@@ -969,17 +974,23 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
 }
 
 /**
- * A port to compare as a whole. Without what its ids belong to, which is reported on its own, and
- * without `array: false` and the like, which are the same as nothing. `default: false` is a value.
+ * A port to compare as a whole. Without the descriptions in its methods and what its ids belong to,
+ * which are reported on their own, and without `array: false` and the like, which are the same as
+ * nothing. `default: false` is a value.
  */
 function portValues(port: Obj): Obj {
   const FLAGS = ["array", "nullable", "optional"];
-  const value = (x: Obj) => omit(x, ["references", ...FLAGS.filter((key) => x[key] === false)]);
+  const value = (x: Obj) =>
+    omit(x, ["description", "references", ...FLAGS.filter((key) => x[key] === false)]);
   const fields = (items: Obj) =>
     Object.fromEntries(Object.entries(items).map(([name, x]) => [name, value(x)]));
   const methods = Object.entries(port.methods as Obj).map(([name, method]) => [
     name,
-    { ...method, input: fields(method.input), output: fields(method.output) },
+    {
+      ...omit(method, ["description"]),
+      input: fields(method.input),
+      output: fields(method.output),
+    },
   ]);
   return { ...port, methods: Object.fromEntries(methods) };
 }

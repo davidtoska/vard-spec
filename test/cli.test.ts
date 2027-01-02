@@ -270,7 +270,7 @@ test("build warns about what is valid and hardly meant", () => {
     zone: string,
   ) => `import { allow, command, defineService, e, entity, f, forbid, write } from "${pathToFileURL(join(root, "src/index.ts")).href}";
 const Depot = entity("Depot", {
-  fields: { name: f.string(), active: f.bool().default(true) },
+  fields: { name: f.string(), active: f.bool().default(true), closed_on: f.date().nullable(), closed_at: f.timestamp().nullable(), opened_on: f.date().default("request.today") },
   visibility: {
     row: allow.any(allow.self(), allow.authenticated()),
     open: ["name"],
@@ -303,6 +303,19 @@ export default defineService({
       input: { name: f.string(), active: Depot.fields.active },
       writes: [write.create(Depot, "name", "active"), write.update(Depot, "active")],
     }),
+    // The day and the time it is done are right to store. A default that the field has is not sure.
+    command("depot.close", {
+      access: allow.authenticated(),
+      input: { depot_id: f.ref(Depot), closed_on: f.date().default(e.today(1)), closed_at: f.timestamp().default("request.now") },
+      target: { entity: Depot, by: "depot_id" },
+      writes: [write.update(Depot, "closed_on", "closed_at")],
+    }),
+    command("depot.move", {
+      access: allow.authenticated(),
+      input: { depot_id: f.ref(Depot), opened_on: Depot.fields.opened_on },
+      target: { entity: Depot, by: "depot_id" },
+      writes: [write.update(Depot, "opened_on")],
+    }),
     command("scan.drop", {
       access: allow.any(allow.owner("depot_id"), allow.self()),
       input: { scan_id: f.ref(Scan) },
@@ -325,12 +338,15 @@ export default defineService({
       'Scan.visibility.row compares "depot_id" with the caller\'s id',
       'Scan.visibility.row compares "code" with the caller\'s id',
       'depot.edit updates "active"',
+      'depot.move updates "opened_on"',
       'scan.drop.access compares "depot_id" with the caller\'s id',
       "scan.drop.access compares the id of a Scan with the caller's id",
     ],
   );
   assert.match(lines[2]!, /"depot_id" refers to Depot\..*f\.ref\(User\)/);
   assert.match(lines[3]!, /"code" does not refer to User\./);
+  assert.match(lines[4]!, /sets the stored value back to the default\./);
+  assert.match(lines[5]!, /sets the stored value to request\.today, .*f\.date\(\)\.optional\(\)/);
   assert.ok(lines.every((line) => line.startsWith("warning: ")));
   // --check says the same, and a zone that is known is not mentioned.
   assert.equal(vard("build", file, "--out", "advice.json", "--check").err, result.err);

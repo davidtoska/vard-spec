@@ -1003,6 +1003,8 @@ command("job.edit", {
 
 For a command that creates, the default is what you want: `active: Job.fields.active`.
 
+A default that is the day or the time of the request is also right in a command that finishes something: `input: { job_id: f.ref(Job), done_on: f.date().default("request.today") }`. `vard build` says nothing about it, unless the field of the entity has such a default too. The input may then have got it from the field by mistake, as in a command that edits.
+
 ### `forbid.role` also stops a caller who is not signed in
 
 A caller who is not signed in has no role, so `actor.role` is `null`. The comparison is then unknown, and an unknown `forbid` forbids. This rule is open to everyone except guests, and except those who are not signed in:

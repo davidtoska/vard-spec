@@ -7,7 +7,7 @@ import { type Diagnostic, type VardDocument, validate } from "vard-format";
 import { advice } from "./advice.ts";
 import { compile } from "./compile.ts";
 import { type Change, diff, type Level } from "./diff.ts";
-import { notListed } from "./refs.ts";
+import { notListed, own } from "./refs.ts";
 
 const HELP = `vard: write a vard/1 backend in TypeScript
 
@@ -42,7 +42,7 @@ function lookup(doc: unknown, path: string): unknown {
   let here: any = doc;
   for (const key of path.split("/").slice(1)) {
     if (typeof here !== "object" || here === null) return undefined;
-    here = here[key.replaceAll("~1", "/").replaceAll("~0", "~")];
+    here = own(here, key.replaceAll("~1", "/").replaceAll("~0", "~"));
   }
   return here;
 }
@@ -136,7 +136,7 @@ function report(found: Diagnostic[], doc: unknown): string[] {
 
 /** The first place in the stack that is in a file of the user: not this package, not Node.js. */
 function placeOf(err: unknown): string | undefined {
-  const own = dirname(fileURLToPath(import.meta.url)) + sep;
+  const here = dirname(fileURLToPath(import.meta.url)) + sep;
   const stack = err instanceof Error && typeof err.stack === "string" ? err.stack : "";
   for (const line of stack.split("\n")) {
     const found = /(file:\/\/[^\s()]+?):(\d+)(?::(\d+))?\)?$/.exec(line.trim());
@@ -147,7 +147,7 @@ function placeOf(err: unknown): string | undefined {
     } catch {
       continue;
     }
-    if (file.startsWith(own) || file.includes(`${sep}node_modules${sep}`)) continue;
+    if (file.startsWith(here) || file.includes(`${sep}node_modules${sep}`)) continue;
     return `${file}:${found[2]}${found[3] ? `:${found[3]}` : ""}`;
   }
   return undefined;

@@ -1,3 +1,10 @@
+/**
+ * What a map has under a name from the document, and nothing else. Every JavaScript object also
+ * answers to constructor, toString and the like, and those are valid names in vard/1.
+ */
+export const own = <T>(map: Record<string, T> | undefined, name: string): T | undefined =>
+  map !== undefined && Object.hasOwn(map, name) ? map[name] : undefined;
+
 /** The name of something given as an object or as text. */
 export function refName(ref: { name: string } | string, where: string): string {
   const name = typeof ref === "string" ? ref : ref?.name;

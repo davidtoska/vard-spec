@@ -100,6 +100,13 @@ A field name without `row.` in front, such as `e.contains("receiver", "param.q")
 - `vard --help` lists `info` among the levels of `--fail-on`, which was always accepted, and says that the exit code is 0 whatever is found unless `--fail-on` is given. `docs/diff.md` and the guide say it too.
 - `ORDER_CHANGED` for the `sort_by` of a view no longer says `The usual order may be different.` A view has no order of its own, and the message says so.
 
+### Names that every JavaScript object has
+
+`constructor` is a valid name of a field, a role, a client and more, and an operation, a method of a port and a value of an enum can also be named `toString`, `valueOf` or `hasOwnProperty`. Every lookup by a name now sees only what the document has.
+
+- **`vard diff` called more access less.** A hidden field named `constructor` that got a rule of its own was `ACCESS_NARROWED`, and `info`, when another field of the entity had a rule. It is now `ACCESS_WIDENED`, and `review`, as for every other name. If you have a field with this name, read its visibility again.
+- An entity or a write with a name such as `__proto__` or `constructor`, which is not valid, reaches the validator, which names it. Before, the build stopped with a message about something else, or a write to `__proto__` was left out of the document without a word.
+
 ### Documentation
 
 - New in the guide: where a rule goes, counting and summing, two counts of the same rows, a list for some roles, today, defaults that are the day or the time, stored lists, the order of an enum, the options a set starts with, `f.ref` on an input, and how to enter lines one at a time with a draft, since an order cannot be sent together with its lines. The section "There is no today" is gone.

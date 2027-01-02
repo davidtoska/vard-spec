@@ -1,6 +1,7 @@
 import type { VardDocument } from "vard-format";
 import { showOperand } from "./policy-diff.ts";
 import { emptyFor, fieldsAsWords } from "./reach.ts";
+import { own } from "./refs.ts";
 
 type Obj = Record<string, any>;
 
@@ -53,7 +54,7 @@ export function advice(doc: VardDocument): string[] {
         );
         continue;
       }
-      const def = doc.entities[entity]?.fields[field];
+      const def = own(own<Obj>(doc.entities, entity)?.fields, field) as Obj | undefined;
       // A system field: created_by_id always refers to User, and the others are not ids.
       if (!def || def.references === "User") continue;
       lines.push(
@@ -89,15 +90,16 @@ export function advice(doc: VardDocument): string[] {
     const entity = command.target?.entity;
     if (!entity) continue;
     notUser(command.access, "target", entity, `${name}.access`);
-    for (const field of command.writes[entity]?.update ?? []) {
-      const usual = command.input[field]?.default;
+    for (const field of own<Obj>(command.writes, entity)?.update ?? []) {
+      const input = own<Obj>(command.input, field);
+      const usual = input?.default;
       if (usual === undefined) continue;
       if (usual?.var) {
         // The day or the time something is done is what a command that finishes it should store.
         // When the field has such a default itself, it may have followed the field by mistake.
-        if (!doc.entities[entity]?.fields[field]?.default?.var) continue;
+        if (!own<Obj>(own<Obj>(doc.entities, entity)?.fields, field)?.default?.var) continue;
         lines.push(
-          `${name} updates "${field}", and its input "${field}" has a default, as the field has when a row is created. A caller who leaves it out sets the stored value to ${showOperand(usual)}, as it is at this request. If that is not what the command is for, declare the input without the default, such as f.${command.input[field].type}().optional().`,
+          `${name} updates "${field}", and its input "${field}" has a default, as the field has when a row is created. A caller who leaves it out sets the stored value to ${showOperand(usual)}, as it is at this request. If that is not what the command is for, declare the input without the default, such as f.${input?.type}().optional().`,
         );
         continue;
       }

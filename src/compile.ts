@@ -77,16 +77,17 @@ function toInclude({ where, include, ...rest }: IncludeInput): Record<string, un
 }
 
 function toWrites(writes: readonly Write[], where: string): Record<string, unknown> {
-  const out: Record<string, Record<string, unknown>> = {};
+  // A Map, since a name such as "__proto__" would change an object, and not be a key in it.
+  const out = new Map<string, Map<string, unknown>>();
   for (const { entity, ...change } of writes) {
-    const merged = out[entity] ?? {};
-    out[entity] = merged;
+    const merged = out.get(entity) ?? new Map<string, unknown>();
+    out.set(entity, merged);
     for (const [key, value] of Object.entries(change)) {
-      if (key in merged) throw new Error(`${where} has write.${key}() on ${entity} twice.`);
-      merged[key] = value;
+      if (merged.has(key)) throw new Error(`${where} has write.${key}() on ${entity} twice.`);
+      merged.set(key, value);
     }
   }
-  return out;
+  return mapValues(Object.fromEntries(out), (change) => Object.fromEntries(change));
 }
 
 /**
@@ -381,14 +382,13 @@ export function compile(service: ServiceInput): VardDocument {
     kind: D["__kind"],
     build: (def: D["def"], where: string) => unknown,
   ): Record<string, unknown> => {
-    const out: Record<string, unknown> = {};
+    const out = new Map<string, unknown>();
     for (const item of items ?? []) {
       if (item?.__kind !== kind) throw new Error(`Expected only definitions of kind ${kind} here.`);
-      if (Object.hasOwn(out, item.name))
-        throw new Error(`The ${kind} "${item.name}" is there twice.`);
-      out[item.name] = build(item.def, item.name);
+      if (out.has(item.name)) throw new Error(`The ${kind} "${item.name}" is there twice.`);
+      out.set(item.name, build(item.def, item.name));
     }
-    return out;
+    return Object.fromEntries(out);
   };
   const names = (refs: readonly ({ name: string } | string)[] | undefined, where: string) =>
     (refs ?? []).map((ref) => refName(ref, where));

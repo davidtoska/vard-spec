@@ -7,6 +7,7 @@ import {
   showPolicyChange,
   stopsAsMuch,
 } from "./policy-diff.ts";
+import { own } from "./refs.ts";
 
 /** Explained in docs/diff.md. */
 export const CHANGE_CODES = [
@@ -165,7 +166,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   };
 
   const isPerson = (doc: VardDocument, client: string) =>
-    doc.clients[client]?.actor_kind === "user";
+    own<Obj>(doc.clients, client)?.actor_kind === "user";
 
   const policy = (path: string, old: any, now: any) => {
     const result = comparePolicies(old, now);
@@ -202,7 +203,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
           "review",
           "CLIENT_ADDED",
           at(path, "clients"),
-          `"${c}" (${after.clients[c]?.actor_kind}) can now use this.`,
+          `"${c}" (${own<Obj>(after.clients, c)?.actor_kind}) can now use this.`,
         ),
       removed: (c) =>
         report("breaking", "CLIENT_REMOVED", at(path, "clients"), `"${c}" can no longer use this.`),
@@ -414,7 +415,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   const access = (entity: Obj, field: string) =>
     entity.visibility.open?.includes(field)
       ? "open"
-      : (entity.visibility.fields?.[field] ?? "hidden");
+      : (own(entity.visibility.fields, field) ?? "hidden");
   const visibility = (path: string, old: Obj, now: Obj) => {
     policy(at(path, "row"), old.visibility.row, now.visibility.row);
     const removed = Object.keys(old.fields).filter((name) => !Object.hasOwn(now.fields, name));
@@ -780,7 +781,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
 
   const writes = (path: string, old: Obj, now: Obj) => {
     for (const entity of new Set([...Object.keys(old), ...Object.keys(now)])) {
-      const [a, b] = [old[entity] ?? {}, now[entity] ?? {}];
+      const [a, b] = [own(old, entity) ?? {}, own(now, entity) ?? {}];
       const p = at(path, entity);
       for (const key of ["create", "update"] as const) {
         const what = key === "create" ? "set in new rows" : "change";

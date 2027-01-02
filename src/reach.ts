@@ -1,4 +1,5 @@
 import { entityFields, entityRelations, type VardDocument } from "vard-format";
+import { own } from "./refs.ts";
 
 type Obj = Record<string, any>;
 /** What a condition can be: null is unknown. */
@@ -55,7 +56,7 @@ function outcomes(c: Obj, read: (name: string) => Value, exists: (c: Obj) => Out
 
 const actorOr = (caller: Caller, name: string, other: (root: string, field: string) => Value) => {
   const [root, field] = name.split(".") as [string, string];
-  return root === "actor" ? (caller.actor[field] ?? null) : other(root, field);
+  return root === "actor" ? (own(caller.actor, field) ?? null) : other(root, field);
 };
 
 /** False only when the policy can never say yes to this caller, whatever is stored. */
@@ -75,7 +76,7 @@ function mayAllow(policy: Obj, caller: Caller): boolean {
 /** Everyone who may call something with these clients: one for each role, and the anonymous. */
 function callersOf(doc: VardDocument, clients: string[]): Caller[] {
   return clients.flatMap((name): Caller[] => {
-    const kind: string = doc.clients[name].actor_kind;
+    const kind: string = own<Obj>(doc.clients, name)!.actor_kind;
     if (kind === "anonymous") {
       return [{ role: null, actor: { id: null, role: null, kind } }];
     }
@@ -105,11 +106,12 @@ export interface Empty {
 export function emptyFor(doc: VardDocument): Empty[] {
   const found: Empty[] = [];
   const seesRows = (entity: string, caller: Caller) =>
-    mayAllow(doc.entities[entity].visibility.row, caller);
+    mayAllow(own<Obj>(doc.entities, entity)!.visibility.row, caller);
   const mayRead = (entity: string, field: string, caller: Caller) => {
-    const { open, fields } = doc.entities[entity].visibility;
+    const { open, fields } = own<Obj>(doc.entities, entity)!.visibility;
     if (field === "id" || open.includes(field)) return true;
-    return fields?.[field] !== undefined && mayAllow(fields[field], caller);
+    const rule = own<Obj>(fields, field);
+    return rule !== undefined && mayAllow(rule, caller);
   };
 
   /** Can it be true? `hidden` says which of the fields that the caller may not read are null. */
@@ -123,13 +125,14 @@ export function emptyFor(doc: VardDocument): Empty[] {
     const isNull = (of: string, field: string) =>
       !mayRead(of, field, caller) && hidden(`${of}.${field}`);
     const read = (name: string) =>
-      actorOr(caller, name, (root, field) =>
-        scope[root] !== undefined && isNull(scope[root], field) ? null : ANY,
-      );
+      actorOr(caller, name, (root, field) => {
+        const of = own(scope, root);
+        return of !== undefined && isNull(of, field) ? null : ANY;
+      });
     const exists = (c: Obj): Outcome[] => {
-      let here = scope[c.root]!;
+      let here = own(scope, c.root)!;
       for (const step of c.relation.split(".")) {
-        const relation = entityRelations(doc, here)[step];
+        const relation = own(entityRelations(doc, here), step);
         if (!relation || relation.kind === "choice") return EVERY;
         const holder = relation.kind === "one" ? here : relation.target;
         if (isNull(holder, relation.foreign_key)) return [false];
@@ -174,7 +177,7 @@ export function emptyFor(doc: VardDocument): Empty[] {
       found.push(...groups.values());
     }
     for (const [name, include] of Object.entries<Obj>(node.include ?? {})) {
-      const relation = entityRelations(doc, entity)[name];
+      const relation = own(entityRelations(doc, entity), name);
       if (!relation || relation.kind === "choice") continue;
       const { target, foreign_key } = relation;
       const holder = relation.kind === "one" ? entity : target;
@@ -215,7 +218,7 @@ export function fieldsAsWords(doc: VardDocument): FieldAsWord[] {
     else if (c.op === "exists") {
       let here = scope.find(([root]) => root === c.root)![1];
       for (const step of c.relation.split(".")) {
-        const relation = entityRelations(doc, here)[step];
+        const relation = own(entityRelations(doc, here), step);
         if (!relation || relation.kind === "choice") return;
         here = relation.target;
       }
@@ -246,7 +249,7 @@ export function fieldsAsWords(doc: VardDocument): FieldAsWord[] {
   const filters = (node: Obj, entity: string, sent: Obj, where: string) => {
     if (node.where) visit(node.where, [["row", entity]], sent, where);
     for (const [name, include] of Object.entries<Obj>(node.include ?? {})) {
-      const relation = entityRelations(doc, entity)[name];
+      const relation = own(entityRelations(doc, entity), name);
       if (!relation || relation.kind === "choice") continue;
       filters(include, relation.target, sent, `${where}.include.${name}`);
     }

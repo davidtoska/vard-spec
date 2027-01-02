@@ -1,4 +1,5 @@
 import type { Policy } from "./policy.ts";
+import { own } from "./refs.ts";
 
 type Node = Record<string, any>;
 
@@ -6,8 +7,8 @@ type Node = Record<string, any>;
 function normalize(value: any): any {
   if (Array.isArray(value)) return value.map(normalize);
   if (typeof value !== "object" || value === null) return value;
-  const out: Node = {};
-  for (const key of Object.keys(value).sort()) out[key] = normalize(value[key]);
+  const keys = Object.keys(value).sort();
+  const out: Node = Object.fromEntries(keys.map((key) => [key, normalize(value[key])]));
   if (out.var === "request.today" && out.days === 0) delete out.days;
   if (out.op === "and" || out.op === "or") {
     const flat = out.args.flatMap((a: Node) => (a.op === out.op ? a.args : [a]));
@@ -139,7 +140,7 @@ export function showCondition(c: any, inner = false): string {
   if (c.op === "exists") {
     return `exists ${c.root}.${c.relation} as ${c.alias} where ${showCondition(c.where, true)}`;
   }
-  const sign = SIGNS[c.op];
+  const sign = own(SIGNS, c.op);
   return sign ? `${showOperand(c.left)} ${sign} ${showOperand(c.right)}` : JSON.stringify(c);
 }
 

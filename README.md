@@ -60,7 +60,7 @@ Employees see their own salary, but this command can only change the phone numbe
 
 | Command | What it does |
 |---|---|
-| `vard build [service.vard.ts]` | Checks the spec and writes the document. It also prints what the validator warns about |
+| `vard build [service.vard.ts]` | Checks the spec and writes the document. It also prints what the validator warns about, and some [warnings of its own](docs/guide.md#checking-a-spec) |
 | `vard check [vard.json]` | Checks a document against the standard |
 | `vard diff <old.json> <new.json>` | Shows what the difference between two documents means. See [all the codes](docs/diff.md) |
 | `vard --help`, `vard --version` | Shows the commands, or the version of the package |
@@ -92,7 +92,7 @@ pnpm install
 pnpm check
 ```
 
-`pnpm check` builds, checks types and style, runs the tests, and checks that the example and the list of everything public, `api.txt`, are up to date. The tests write the two apps from the conformance tests of vard-format in this language, and expect exactly the same documents.
+`pnpm check` builds, checks types and style, runs the tests, and checks that the example and the list of everything public, `api.txt`, are up to date. The tests write the three apps from the conformance tests of vard-format in this language, and expect exactly the same documents.
 
 New ideas are tried elsewhere first, see the [roadmap](docs/roadmap.md). New versions are made as described in [releasing](docs/releasing.md).
 

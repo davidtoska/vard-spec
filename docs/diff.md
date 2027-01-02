@@ -27,6 +27,12 @@ A new field that can be read is `FIELD_OPENED`, and `info`: it did not exist, so
 
 When another field of the same entity is removed in the same change, the new field is reported as `ACCESS_WIDENED`, and `review`. `vard diff` does not recognise a renamed field, and the new field may be the removed one with a new name. If the old one was hidden, its values would now be readable. The message names the fields that were removed, and says how each could be read before. Approve it when the new field is not a hidden one with a new name.
 
+### Days are a part of the rule
+
+`request.today + 14 days` and `request.today + 365 days` are two variables. A rule that goes from one to the other is compared by the days: one that lets more days through is `ACCESS_WIDENED`, and one that is proven to let fewer through is `ACCESS_NARROWED`. What cannot be proven is `review`.
+
+Another `time_zone` of the service moves the day of every such rule. It is `CHANGED`, and `review`.
+
 ## What commands can do
 
 | Code | Level | Meaning |
@@ -45,8 +51,21 @@ When another field of the same entity is removed in the same change, the new fie
 | `EMIT_ADDED` | info | Can emit another event |
 | `EMIT_REMOVED` | info | Can no longer emit an event |
 | `ERROR_ADDED` | info | A new error code |
-| `ERROR_REMOVED` | info | An error code is gone |
-| `ERROR_CHANGED` | breaking | An error code has another status |
+| `ERROR_REMOVED` | review, info | An error code is gone. Review if it had a `when`, since the service then stopped the command with it |
+| `ERROR_CHANGED` | review, breaking, info | An error code has another status or another `when`, see below |
+
+### The condition of an error
+
+An error with a `when` stops the command before the handler, so less of it lets more through:
+
+| Change | Level |
+|---|---|
+| The `when` is removed, or the error with it | review |
+| It is changed, and is not proven to stop everything that it stopped before | review |
+| It is new, or is proven to stop everything that it stopped before | info |
+| The status is another | breaking |
+
+Both the status and the `when` can be reported for one error. The path of a change to the condition ends with `/when`.
 
 ## What clients send and get
 
@@ -56,7 +75,7 @@ When another field of the same entity is removed in the same change, the new fie
 | `VIEW_REMOVED` | breaking | A view is gone |
 | `INPUT_ADDED` | breaking, info | A new param or input |
 | `INPUT_REMOVED` | breaking | A param or input is gone |
-| `OUTPUT_ADDED` | info | More is returned |
+| `OUTPUT_ADDED` | breaking, info | More is returned. Breaking if it is one more field to group by, see below |
 | `OUTPUT_REMOVED` | breaking | Less is returned |
 | `OPTIONAL_CHANGED` | breaking, info | May or may not be left out |
 | `FILTER_CHANGED` | review, info | A view selects other rows. Review if others than people can use it |
@@ -64,7 +83,13 @@ When another field of the same entity is removed in the same change, the new fie
 | `SORT_REMOVED` | breaking | Can no longer be sorted by a field |
 | `COUNT_CHANGED` | breaking, info | Callers can or cannot ask for the number of rows |
 | `PAGE_CHANGED` | breaking, info | Other limits or another order for pages and included rows |
-| `ORDER_CHANGED` | info | The same things in another order |
+| `ORDER_CHANGED` | info | The same things in another order. Rows sorted by an enum follow the order of its values, and groups the order of their fields |
+
+### Totals
+
+A total is a field of the answer: a new one is `OUTPUT_ADDED`, and one that is gone is `OUTPUT_REMOVED`. One that counts or sums something else under the same name is `CHANGED`, and `review`.
+
+A view, or an include, that starts or stops giving totals answers with other rows: one for each group in place of one for each row. That is `TYPE_CHANGED`, and `breaking`. So is one more field in `fields` of a view with totals, as `OUTPUT_ADDED`: the same rows are then divided into more groups, and each total is of fewer rows.
 
 ## Data
 
@@ -72,12 +97,12 @@ When another field of the same entity is removed in the same change, the new fie
 |---|---|---|
 | `ENTITY_ADDED` | info | A new entity |
 | `ENTITY_REMOVED` | data | An entity and its rows are gone |
-| `FIELD_ADDED` | data, info | A new field. Data if existing rows need a value |
+| `FIELD_ADDED` | data, info | A new field. Data if existing rows need a value. A list does not, since it starts empty |
 | `FIELD_REMOVED` | data | A field and its values are gone |
-| `TYPE_CHANGED` | breaking, data | A field has another type, or a view starts from another entity |
+| `TYPE_CHANGED` | breaking, data | A field has another type or becomes a list, a view starts from another entity, or a view starts or stops giving totals |
 | `NULLABLE_CHANGED` | breaking, data, info | May or may not be null |
 | `UNIQUE_CHANGED` | data, info | Rows must or need not be different |
-| `DEFAULT_CHANGED` | info | Another default |
+| `DEFAULT_CHANGED` | info | Another default, or a choice set that starts with other options. What is stored is not changed |
 | `LIMITS_CHANGED` | breaking, data, info | Other limits. Breaking or data if they are stricter |
 | `FILE_RULES_CHANGED` | review | Other file types or another size |
 | `ON_DELETE_CHANGED` | review, info | Deleting a row does something else to those that refer to it |
@@ -104,5 +129,5 @@ When another field of the same entity is removed in the same change, the new fie
 | `EVENT_REMOVED` | breaking | An event is gone |
 | `PORT_ADDED` | info | A new port |
 | `PORT_REMOVED` | info | A port is gone |
-| `TEXT_CHANGED` | info | A name, label or description |
-| `CHANGED` | review | Anything that has no code of its own |
+| `TEXT_CHANGED` | info | A name, label or description, or which entity the id in a param, input, output, payload or port value is said to belong to |
+| `CHANGED` | review | Another time zone, a total that is made of something else, and anything that has no code of its own |

@@ -249,6 +249,11 @@ const commands = [
     emits: [SalaryChanged],
   }),
   command("probe.undeclaredError", onEmployee),
+  command("probe.wrongPayload", {
+    ...onEmployee,
+    description: "The handler emits an event with a payload that does not fit the event.",
+    emits: [SalaryChanged],
+  }),
   command("probe.values", {
     description: "Gives the values back in canonical form.",
     access: allow.public(),

@@ -2,12 +2,13 @@ import type { Policy } from "./policy.ts";
 
 type Node = Record<string, any>;
 
-/** The same whatever the order: sorted keys, flattened and/or, no duplicates. */
+/** The same whatever the order: sorted keys, flattened and/or, no duplicates, no "0 days later". */
 function normalize(value: any): any {
   if (Array.isArray(value)) return value.map(normalize);
   if (typeof value !== "object" || value === null) return value;
   const out: Node = {};
   for (const key of Object.keys(value).sort()) out[key] = normalize(value[key]);
+  if (out.var === "request.today" && out.days === 0) delete out.days;
   if (out.op === "and" || out.op === "or") {
     const flat = out.args.flatMap((a: Node) => (a.op === out.op ? a.args : [a]));
     const unique = new Map<string, Node>(flat.map((a: Node) => [JSON.stringify(a), a]));
@@ -23,10 +24,31 @@ function normalize(value: any): any {
 export const sameCondition = (a: unknown, b: unknown): boolean =>
   JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
 
-/** `x = "a"` and `x in ["a", "b"]` as a list of values. */
+/** `x = "a"` and `x in ["a", "b"]` as a list of values. `of` has the days of the variable too. */
 function values(c: Node): { of: string; list: unknown[] } | null {
   if ((c.op !== "eq" && c.op !== "in") || !c.left.var || c.right.lit === undefined) return null;
-  return { of: c.left.var, list: c.op === "eq" ? [c.right.lit] : c.right.lit };
+  return { of: JSON.stringify(c.left), list: c.op === "eq" ? [c.right.lit] : c.right.lit };
+}
+
+const isToday = (operand: Node | undefined) => operand?.var === "request.today";
+const FLIPPED: Record<string, string> = { eq: "eq", lt: "gt", lte: "gte", gt: "lt", gte: "lte" };
+/**
+ * A comparison with the day of the request, as the first and last day it is true for, counted from
+ * that day. The other side is a date, so "before day 8" is "day 7 at the latest". Both sides of the
+ * comparison are the same whatever the number is, so two of them with the same `of` are also
+ * unknown for the same rows.
+ */
+function days(c: Node): { of: string; first: number; last: number } | null {
+  if (!Object.hasOwn(FLIPPED, c.op)) return null;
+  const right = isToday(c.right);
+  if (!right && !isToday(c.left)) return null;
+  const [other, today, op] = right ? [c.left, c.right, c.op] : [c.right, c.left, FLIPPED[c.op]];
+  const day = today.days ?? 0;
+  return {
+    of: JSON.stringify(other),
+    first: op === "gt" ? day + 1 : op === "gte" || op === "eq" ? day : -Infinity,
+    last: op === "lt" ? day - 1 : op === "lte" || op === "eq" ? day : Infinity,
+  };
 }
 
 const signedIn = (c: Node) =>
@@ -49,12 +71,21 @@ function implies(a: Node, b: Node, mode: "true" | "possible"): boolean {
   if (a.op === "and" && a.args.some((x: Node) => implies(x, b, mode))) return true;
   if (b.op === "or" && b.args.some((y: Node) => implies(a, y, mode))) return true;
   if (mode === "true" && signedIn(b) && needsActor(a)) return true;
+  const [da, db] = [days(a), days(b)];
+  if (da && db && da.of === db.of && da.first >= db.first && da.last <= db.last) return true;
   const [va, vb] = [values(a), values(b)];
   return Boolean(va && vb && va.of === vb.of && va.list.every((v) => vb.list.includes(v)));
 }
 
 const covered = (list: Node[], by: Node[], mode: "true" | "possible") =>
   list.every((c) => implies(c, { op: "or", args: by }, mode));
+
+/**
+ * Does the `when` of an error stop everything that it stopped before? It stops when it is true or
+ * unknown, as a forbid does.
+ */
+export const stopsAsMuch = (before: unknown, after: unknown): boolean =>
+  implies(normalize(before), normalize(after), "possible");
 
 export type PolicyChange = "same" | "narrower" | "wider" | "public" | "unclear";
 
@@ -85,7 +116,13 @@ const SIGNS: Record<string, string> = {
   contains: "contains",
   starts_with: "starts with",
 };
-const operand = (o: Node): string => o?.var ?? JSON.stringify(o?.lit);
+/** A variable or a value as people read it: `request.today + 14 days`. */
+export function showOperand(o: any): string {
+  if (!o?.var) return JSON.stringify(o?.lit);
+  if (!o.days) return o.var;
+  const count = Math.abs(o.days);
+  return `${o.var} ${o.days < 0 ? "-" : "+"} ${count} ${count === 1 ? "day" : "days"}`;
+}
 
 /** A condition as one line that a person can read: `row.owner_id = actor.id and row.open = true`. */
 export function showCondition(c: any, inner = false): string {
@@ -96,14 +133,14 @@ export function showCondition(c: any, inner = false): string {
     const text = c.args.map((a: Node) => showCondition(a, true)).join(` ${c.op} `);
     return inner ? `(${text})` : text;
   }
-  if (c.op === "is_null") return `${operand(c.arg)} is null`;
-  if (c.op === "not" && c.arg?.op === "is_null") return `${operand(c.arg.arg)} is not null`;
+  if (c.op === "is_null") return `${showOperand(c.arg)} is null`;
+  if (c.op === "not" && c.arg?.op === "is_null") return `${showOperand(c.arg.arg)} is not null`;
   if (c.op === "not") return `not ${showCondition(c.arg, true)}`;
   if (c.op === "exists") {
     return `exists ${c.root}.${c.relation} as ${c.alias} where ${showCondition(c.where, true)}`;
   }
   const sign = SIGNS[c.op];
-  return sign ? `${operand(c.left)} ${sign} ${operand(c.right)}` : JSON.stringify(c);
+  return sign ? `${showOperand(c.left)} ${sign} ${showOperand(c.right)}` : JSON.stringify(c);
 }
 
 /** What was taken out of a policy and what was put in, one line for each condition. */

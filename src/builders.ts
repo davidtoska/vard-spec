@@ -66,6 +66,8 @@ export function enumType(
 
 export interface ChoiceSetInput {
   description?: string;
+  /** What the set starts with. An option that is there already is never changed by this. */
+  options?: { key: string; label: string; color?: string }[];
   /** Left out: the clients with default_exposed. */
   clients?: string[];
   managed_by_roles: string[];
@@ -76,14 +78,19 @@ export const choiceSet = (name: string, def: ChoiceSetInput): ChoiceSetRef =>
 
 // ── Views ───────────────────────────────────────────────────────────────────────────────────────
 
+/** A number made of many rows. The rows with the same values in `fields` are one group. */
+export type Total<F extends Fields> = { op: "count" } | { op: "sum"; field: FieldName<F> };
 export interface IncludeInput {
+  /** Empty only together with `totals`: then everything is one group. */
   fields: string[];
+  /** Only for a relation made with hasMany(). */
+  totals?: Record<string, { op: "count" } | { op: "sum"; field: string }>;
   where?: Condition | Condition[];
   include?: Record<string, IncludeInput>;
   sort_by?: { field: string; dir: "asc" | "desc" }[];
   limit?: number;
 }
-export interface ViewInput<F extends Fields = Fields> {
+export interface ViewInput<F extends Fields = Fields, T extends string = never> {
   description?: string;
   from: EntityRef<F> | string;
   /** Left out: the clients with default_exposed. */
@@ -91,16 +98,21 @@ export interface ViewInput<F extends Fields = Fields> {
   params?: Fields;
   /** Every condition in a list must hold. */
   where?: Condition | Condition[];
+  /** Empty only together with `totals`: then everything is one group. */
   fields: FieldName<F>[];
+  totals?: { [K in T]: Total<F> };
   include?: Record<string, IncludeInput>;
-  sort_by?: FieldName<F>[];
+  /** Fields and totals. NoInfer keeps a name that is in neither an error. */
+  sort_by?: (FieldName<F> | NoInfer<T>)[];
   count?: boolean;
   default_limit?: number;
   max_limit?: number;
 }
-export type ViewRef = Definition<"view", ViewInput<any>>;
-export const view = <F extends Fields = Fields>(name: string, def: ViewInput<F>): ViewRef =>
-  noteDefined(define("view", name, def));
+export type ViewRef = Definition<"view", ViewInput<any, any>>;
+export const view = <F extends Fields = Fields, T extends string = never>(
+  name: string,
+  def: ViewInput<F, T>,
+): ViewRef => noteDefined(define("view", name, def));
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────
 
@@ -132,7 +144,11 @@ export interface CommandInput {
   idempotency?: "none" | "optional" | "required";
   input?: Fields;
   output?: Fields;
-  errors?: Record<string, number>;
+  /**
+   * The command's own error codes, each with a status. With `when`, the service stops the command
+   * with that code itself, before the handler, when the condition is true or unknown.
+   */
+  errors?: Record<string, number | { status: number; when: Condition }>;
   target?: {
     entity: EntityRef | string;
     /** The input that finds the row. */
@@ -175,7 +191,14 @@ export interface ClientInput {
   default_exposed?: boolean;
 }
 export interface ServiceInput {
-  service: { id: string; name: string; version: string; description?: string };
+  service: {
+    id: string;
+    name: string;
+    version: string;
+    description?: string;
+    /** A name such as "Europe/Oslo". Decides which day "request.today" is. */
+    time_zone?: string;
+  };
   clients: Record<string, ClientInput>;
   roles: string[];
   types?: EnumRef[];

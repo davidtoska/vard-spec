@@ -1,5 +1,12 @@
 import { compareDecimals, type VardDocument } from "vard-format";
-import { comparePolicies, sameCondition, showCondition, showPolicyChange } from "./policy-diff.ts";
+import {
+  comparePolicies,
+  sameCondition,
+  showCondition,
+  showOperand,
+  showPolicyChange,
+  stopsAsMuch,
+} from "./policy-diff.ts";
 
 /** Explained in docs/diff.md. */
 export const CHANGE_CODES = [
@@ -96,6 +103,10 @@ const at = (path: string, key: string) =>
   `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 const same = (a: unknown, b: unknown) => sameCondition(a ?? null, b ?? null);
 const show = (value: unknown) => (value === undefined ? "nothing" : JSON.stringify(value));
+/** A default as people read it: a value, or "request.today + 14 days". */
+const showDefault = (value: any) => (value?.var ? showOperand(value) : show(value));
+/** What a total is made of: "count", or "sum of amount". */
+const showTotal = (total: Obj) => (total.op === "sum" ? `sum of ${total.field}` : total.op);
 const filter = (where: unknown) => (where === undefined ? "no filter" : showCondition(where));
 
 /** Compares two valid documents. */
@@ -127,11 +138,14 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     old: string[] = [],
     now: string[] = [],
     on: { added?: (item: string) => void; removed?: (item: string) => void },
+    order = "The order is different.",
   ) => {
     for (const item of now) if (!old.includes(item)) on.added?.(item);
     for (const item of old) if (!now.includes(item)) on.removed?.(item);
-    if (path && old.join() !== now.join() && [...old].sort().join() === [...now].sort().join()) {
-      report("info", "ORDER_CHANGED", path, "The order is different.");
+    // Those that are in both, so that a new item does not hide that the others have moved.
+    const kept = now.filter((item) => old.includes(item));
+    if (path && old.filter((item) => now.includes(item)).join() !== kept.join()) {
+      report("info", "ORDER_CHANGED", path, order);
     }
   };
   /** Keys nobody has described above. Better one question too many than an access rule unseen. */
@@ -216,6 +230,19 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     "description",
   ];
 
+  /** What an id belongs to. On a value it is only said, and nothing is looked up because of it. */
+  const references = (path: string, old: Obj, now: Obj) => {
+    if (old.references === now.references) return;
+    const of = (field: Obj) => field.references ?? "nothing";
+    report(
+      "info",
+      "TEXT_CHANGED",
+      at(path, "references"),
+      `Was said to be the id of ${of(old)}, and is now said to be the id of ${of(now)}. The service does nothing else because of it.`,
+    );
+  };
+  const VALUE_KEYS = [...FIELD_KEYS, "references"];
+
   /** Values sent by callers: params and inputs. */
   const incoming = (path: string, old: Obj | undefined, now: Obj | undefined) =>
     each(path, old, now, {
@@ -254,12 +281,13 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
             "info",
             "DEFAULT_CHANGED",
             p,
-            `Was ${show(a.default)}, is now ${show(b.default)}.`,
+            `Was ${showDefault(a.default)}, is now ${showDefault(b.default)}.`,
           );
         limits(p, a, b, "breaking");
         file(p, a, b);
         text(p, a, b);
-        rest(p, a, b, FIELD_KEYS);
+        references(p, a, b);
+        rest(p, a, b, VALUE_KEYS);
       },
     });
   /** Values sent to callers and receivers: outputs and payloads. */
@@ -280,7 +308,8 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
         }
         limits(p, a, b, "info");
         text(p, a, b);
-        rest(p, a, b, FIELD_KEYS);
+        references(p, a, b);
+        rest(p, a, b, VALUE_KEYS);
       },
     });
   const limits = (path: string, old: Obj, now: Obj, whenStricter: Level) => {
@@ -317,7 +346,8 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   const stored = (path: string, old: Obj, now: Obj) =>
     each(path, old, now, {
       added: (field, p) => {
-        const free = field.nullable || field.default !== undefined;
+        // A stored list starts empty, also in the rows that are there.
+        const free = field.nullable || field.array || field.default !== undefined;
         report(
           free ? "info" : "data",
           "FIELD_ADDED",
@@ -359,7 +389,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
             "info",
             "DEFAULT_CHANGED",
             p,
-            `Was ${show(a.default)}, is now ${show(b.default)}.`,
+            `Was ${showDefault(a.default)}, is now ${showDefault(b.default)}.`,
           );
         const [da, db] = [a.on_delete ?? "restrict", b.on_delete ?? "restrict"];
         if (da !== db) {
@@ -444,12 +474,20 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     "ports",
     "extensions",
   ]);
-  each("/service", before.service, after.service, {
+  each("/service", omit(before.service, ["time_zone"]), omit(after.service, ["time_zone"]), {
     added: (_, p) => report("info", "TEXT_CHANGED", p, "New."),
     removed: (_, p) => report("info", "TEXT_CHANGED", p, "Removed."),
     both: (a, b, p) =>
       a !== b && report("info", "TEXT_CHANGED", p, `Was ${show(a)}, is now ${show(b)}.`),
   });
+  if (before.service.time_zone !== after.service.time_zone) {
+    report(
+      "review",
+      "CHANGED",
+      "/service/time_zone",
+      `Was ${show(before.service.time_zone)}, is now ${show(after.service.time_zone)}. It decides which day it is, so every rule with request.today may say yes at other times.`,
+    );
+  }
   each("/clients", before.clients, after.clients, {
     added: (c, p) => report("info", "CLIENT_ADDED", p, `New ${c.actor_kind} client.`),
     removed: (_, p) => report("breaking", "CLIENT_REMOVED", p, "Can no longer call the service."),
@@ -464,13 +502,19 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
     added: (_, p) => report("info", "ENUM_ADDED", p, "New."),
     removed: (_, p) => report("info", "ENUM_REMOVED", p, "No longer used."),
     both: (a, b, p) => {
-      list(at(p, "values"), a.values, b.values, {
-        added: (v) => report("info", "VALUE_ADDED", p, `"${v}" is new. Clients must handle it.`),
-        removed: (v) => {
-          report("breaking", "VALUE_REMOVED", p, `"${v}" is refused.`);
-          report("data", "VALUE_REMOVED", p, `Rows with "${v}" need another value.`);
+      list(
+        at(p, "values"),
+        a.values,
+        b.values,
+        {
+          added: (v) => report("info", "VALUE_ADDED", p, `"${v}" is new. Clients must handle it.`),
+          removed: (v) => {
+            report("breaking", "VALUE_REMOVED", p, `"${v}" is refused.`);
+            report("data", "VALUE_REMOVED", p, `Rows with "${v}" need another value.`);
+          },
         },
-      });
+        "The order of the values is different. Rows that are sorted by this enum come in the new order.",
+      );
       rest(p, a, b, ["values"]);
     },
   });
@@ -501,7 +545,15 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
             `"${r}" can no longer change the options.`,
           ),
       });
-      rest(p, a, b, ["clients", "managed_by_roles"]);
+      if (!same(a.options, b.options)) {
+        report(
+          "info",
+          "DEFAULT_CHANGED",
+          at(p, "options"),
+          `The set starts with other options. Those that are missing are added at the next start, and the options that are stored are not changed.\nWas: ${show(a.options)}\nIs now: ${show(b.options)}`,
+        );
+      }
+      rest(p, a, b, ["clients", "managed_by_roles", "options"]);
     },
   });
   each("/entities", before.entities, after.entities, {
@@ -578,16 +630,45 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   // ── Views ─────────────────────────────────────────────────────────────────────────────────────
 
   const selection = (path: string, old: Obj, now: Obj, exposed: boolean) => {
-    list("", old.fields, now.fields, {
-      added: (x) =>
-        report(
-          "info",
-          "OUTPUT_ADDED",
-          at(path, "fields"),
-          `"${x}" is returned to those who may read it.`,
-        ),
-      removed: (x) =>
-        report("breaking", "OUTPUT_REMOVED", at(path, "fields"), `"${x}" is no longer returned.`),
+    const [groupedBefore, grouped] = [old.totals !== undefined, now.totals !== undefined];
+    if (groupedBefore !== grouped) {
+      report(
+        "breaking",
+        "TYPE_CHANGED",
+        at(path, "totals"),
+        grouped
+          ? "Gave one item for each row, and now gives one for each group of rows."
+          : "Gave one item for each group of rows, and now gives one for each row.",
+      );
+    }
+    const stillGrouped = groupedBefore && grouped;
+    list(
+      // Groups are sorted by their fields, in the order they are written.
+      stillGrouped ? at(path, "fields") : "",
+      old.fields,
+      now.fields,
+      {
+        added: (x) =>
+          report(
+            stillGrouped ? "breaking" : "info",
+            "OUTPUT_ADDED",
+            at(path, "fields"),
+            stillGrouped
+              ? `The rows are now grouped by "${x}" too, so there can be more groups, with other totals.`
+              : `"${x}" is returned to those who may read it.`,
+          ),
+        removed: (x) =>
+          report("breaking", "OUTPUT_REMOVED", at(path, "fields"), `"${x}" is no longer returned.`),
+      },
+      "The fields are in another order. Groups come in that order when the caller asks for no other.",
+    );
+    each(at(path, "totals"), old.totals, now.totals, {
+      added: (x, p) => report("info", "OUTPUT_ADDED", p, `New: ${showTotal(x)}.`),
+      removed: (_, p) => report("breaking", "OUTPUT_REMOVED", p, "Is no longer returned."),
+      both: (x, y, p) => {
+        if (!same(x, y))
+          report("review", "CHANGED", p, `Was ${showTotal(x)}, is now ${showTotal(y)}.`);
+      },
     });
     if (!same(old.where, now.where)) {
       report(
@@ -611,7 +692,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
               `Was ${show(a[key])}, is now ${show(b[key])}.`,
             );
         }
-        rest(p, a, b, ["fields", "where", "include", "sort_by", "limit"]);
+        rest(p, a, b, ["fields", "totals", "where", "include", "sort_by", "limit"]);
       },
     });
   };
@@ -682,6 +763,7 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
         "clients",
         "params",
         "fields",
+        "totals",
         "where",
         "include",
         "sort_by",
@@ -755,6 +837,29 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
       "allow_hidden",
     ]);
   };
+  /** The `when` of an error can only stop a command, so less of it lets more through. */
+  const stops = (condition: unknown) =>
+    `The service now stops the command when this is true or unknown: ${showCondition(condition)}`;
+  const when = (path: string, old: unknown, now: unknown) => {
+    if (same(old, now)) return;
+    if (old === undefined) return report("info", "ERROR_CHANGED", path, stops(now));
+    if (now === undefined) {
+      const was = `Was: ${showCondition(old)}`;
+      return report(
+        "review",
+        "ERROR_CHANGED",
+        path,
+        `The service no longer stops the command itself. Only the handler can.\n${was}`,
+      );
+    }
+    const safe = stopsAsMuch(old, now);
+    report(
+      safe ? "info" : "review",
+      "ERROR_CHANGED",
+      path,
+      `${safe ? "Stops everything that it stopped before." : "It may let commands through that it stopped before: vard diff cannot tell, so read it."}\nWas: ${showCondition(old)}\nIs now: ${showCondition(now)}`,
+    );
+  };
   each("/commands", before.commands, after.commands, {
     added: (_, p) =>
       report("review", "COMMAND_ADDED", p, "New. Check who can run it and what it can change."),
@@ -773,10 +878,23 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
       incoming(at(p, "input"), a.input, b.input);
       outgoing(at(p, "output"), a.output, b.output);
       each(at(p, "errors"), a.errors, b.errors, {
-        added: (_, q) => report("info", "ERROR_ADDED", q, "New."),
-        removed: (_, q) => report("info", "ERROR_REMOVED", q, "No longer used."),
+        added: (x, q) =>
+          report("info", "ERROR_ADDED", q, x.when ? `New. ${stops(x.when)}` : "New."),
+        removed: (x, q) => {
+          if (x.when === undefined) report("info", "ERROR_REMOVED", q, "No longer used.");
+          else
+            report(
+              "review",
+              "ERROR_REMOVED",
+              q,
+              `No longer used. The service stopped the command with it, and no longer does.\nWas: ${showCondition(x.when)}`,
+            );
+        },
         both: (x, y, q) => {
-          if (x !== y) report("breaking", "ERROR_CHANGED", q, `Status was ${x}, is now ${y}.`);
+          const status = (error: any) => (typeof error === "object" ? error.status : error);
+          if (status(x) !== status(y))
+            report("breaking", "ERROR_CHANGED", q, `Status was ${status(x)}, is now ${status(y)}.`);
+          when(at(q, "when"), x.when, y.when);
         },
       });
       target(at(p, "target"), a.target, b.target);
@@ -831,12 +949,31 @@ export function diff(before: VardDocument, after: VardDocument): Change[] {
   each("/ports", before.ports, after.ports, {
     added: (_, p) => report("info", "PORT_ADDED", p, "New."),
     removed: (_, p) => report("info", "PORT_REMOVED", p, "Removed."),
-    both: (a, b, p) => rest(p, a, b, []),
+    both: (a, b, p) => {
+      each(at(p, "methods"), a.methods, b.methods, {
+        both: (x, y, q) => {
+          for (const key of ["input", "output"]) {
+            each(at(q, key), x[key], y[key], { both: (s, t, r) => references(r, s, t) });
+          }
+        },
+      });
+      rest(p, withoutReferences(a), withoutReferences(b), []);
+    },
   });
 
   const order: Level[] = ["review", "breaking", "data", "info"];
   return changes.sort((x, y) => order.indexOf(x.level) - order.indexOf(y.level));
 }
 
+/** A port as it is without what its ids belong to, which is reported on its own. */
+function withoutReferences(port: Obj): Obj {
+  const fields = (items: Obj) =>
+    Object.fromEntries(Object.entries(items).map(([name, x]) => [name, omit(x, ["references"])]));
+  const methods = Object.entries(port.methods as Obj).map(([name, method]) => [
+    name,
+    { ...method, input: fields(method.input), output: fields(method.output) },
+  ]);
+  return { ...port, methods: Object.fromEntries(methods) };
+}
 const omit = (value: Obj, keys: string[]): Obj =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));

@@ -447,7 +447,8 @@
       "idempotency": "optional",
       "input": {
         "project_id": {
-          "type": "uuid"
+          "type": "uuid",
+          "references": "Project"
         },
         "title": {
           "type": "string",
@@ -514,7 +515,8 @@
       "idempotency": "optional",
       "input": {
         "task_id": {
-          "type": "uuid"
+          "type": "uuid",
+          "references": "Task"
         },
         "status": {
           "type": "TaskStatus"
@@ -558,7 +560,8 @@
       "idempotency": "optional",
       "input": {
         "task_id": {
-          "type": "uuid"
+          "type": "uuid",
+          "references": "Task"
         },
         "cost": {
           "type": "decimal",

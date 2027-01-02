@@ -3,10 +3,11 @@ import { test } from "node:test";
 import { validate } from "vard-format";
 import { compile, diff } from "../src/index.ts";
 import casework from "./apps/casework.ts";
+import planner from "./apps/planner.ts";
 import staff from "./apps/staff.ts";
 import { found } from "./unseen.ts";
 
-const docs = { staff: compile(staff), casework: compile(casework) };
+const docs = { staff: compile(staff), casework: compile(casework), planner: compile(planner) };
 
 type Edit = (doc: any) => void;
 const changed = (app: keyof typeof docs, edit: Edit) => {
@@ -354,4 +355,279 @@ test("a type is written as a type", () => {
       "breaking TYPE_CHANGED /commands/employee.hire/input/salary\nWas decimal(2), is now decimal(3).",
     ],
   );
+});
+
+/** Level, code, path and message when the planner is changed, and when the change is undone. */
+const bothWays = (edit: Edit) => {
+  const after = structuredClone(docs.planner);
+  edit(after);
+  assert.deepEqual(validate(after).errors, []);
+  const list = (a: any, b: any) =>
+    diff(a, b).map((c) => {
+      assert.ok(found(a, c.path) || found(b, c.path), `${c.path} leads nowhere`);
+      return `${c.level} ${c.code} ${c.path}`;
+    });
+  return [list(docs.planner, after), list(after, docs.planner)];
+};
+const V = "/views";
+
+test("another number of days is another rule", () => {
+  const permit = (days: number) => (d: any) => {
+    const [both] = d.commands["task.start"].access.permit;
+    both.args[1].right.days = days;
+  };
+  const access = "/commands/task.start/access";
+  assert.deepEqual(bothWays(permit(300)), [
+    [`review ACCESS_WIDENED ${access}`],
+    [`info ACCESS_NARROWED ${access}`],
+  ]);
+  const [message] = messagesOf("planner", permit(300));
+  assert.match(message!, /\npermit, added: .*target\.starts_on <= request\.today \+ 300 days$/);
+  // No days, written as 0, is no change.
+  assert.deepEqual(bothWays(permit(0)), [[], []]);
+  // In the where of a view that an agent can use, and in a default.
+  assert.deepEqual(
+    bothWays((d) => {
+      d.views["task.dueSoon"].where.args[1].right.days = 365;
+    }),
+    [
+      [`review FILTER_CHANGED ${V}/task.dueSoon/where`],
+      [`review FILTER_CHANGED ${V}/task.dueSoon/where`],
+    ],
+  );
+  assert.deepEqual(
+    messagesOf("planner", (d) => {
+      d.views["task.planned"].params.to.default.days = 30;
+    }),
+    [
+      `info DEFAULT_CHANGED ${V}/task.planned/params/to\nWas request.today + 14 days, is now request.today + 30 days.`,
+    ],
+  );
+});
+
+test("another time zone moves the day of every rule", () => {
+  const zone = (d: any) => {
+    d.service.time_zone = "Pacific/Auckland";
+  };
+  const review = ["review CHANGED /service/time_zone"];
+  assert.deepEqual(bothWays(zone), [review, review]);
+  const without = structuredClone(docs.staff);
+  const added = structuredClone(docs.staff);
+  added.service.time_zone = "UTC";
+  for (const [a, b] of [
+    [without, added],
+    [added, without],
+  ] as const) {
+    assert.deepEqual(
+      diff(a, b).map((c) => `${c.level} ${c.code} ${c.path}`),
+      review,
+    );
+  }
+});
+
+test("a command that is stopped less is a review", () => {
+  const errors = (d: any, name: string) => d.commands[name].errors;
+  const path = "/commands/task.finish/errors/Finished";
+  // Removed from the error, and with the error: the service no longer stops it.
+  assert.deepEqual(
+    bothWays((d) => {
+      errors(d, "task.finish").Finished = 409;
+    }),
+    [[`review ERROR_CHANGED ${path}/when`], [`info ERROR_CHANGED ${path}/when`]],
+  );
+  assert.deepEqual(
+    bothWays((d) => {
+      delete errors(d, "task.finish").Finished;
+    }),
+    [[`review ERROR_REMOVED ${path}`], [`info ERROR_ADDED ${path}`]],
+  );
+  // Stricter is only said when it is proven, and the other way is a review.
+  assert.deepEqual(
+    bothWays((d) => {
+      const error = errors(d, "task.finish").Finished;
+      error.when = { op: "or", args: [error.when, { op: "is_null", arg: { var: "target.cost" } }] };
+    }),
+    [[`info ERROR_CHANGED ${path}/when`], [`review ERROR_CHANGED ${path}/when`]],
+  );
+  assert.deepEqual(
+    bothWays((d) => {
+      errors(d, "task.finish").Finished.when.right.lit = "doing";
+    }),
+    [[`review ERROR_CHANGED ${path}/when`], [`review ERROR_CHANGED ${path}/when`]],
+  );
+  assert.deepEqual(
+    bothWays((d) => {
+      errors(d, "task.create").InThePast.when.right.days = -30;
+    }),
+    [
+      ["review ERROR_CHANGED /commands/task.create/errors/InThePast/when"],
+      ["info ERROR_CHANGED /commands/task.create/errors/InThePast/when"],
+    ],
+  );
+  // An unknown condition stops. A check for null that is added can let a row through.
+  assert.deepEqual(
+    bothWays((d) => {
+      const error = errors(d, "task.escalate").AlreadyUrgent;
+      const filled = { op: "not", arg: { op: "is_null", arg: { var: "target.priority" } } };
+      error.when = { op: "and", args: [filled, error.when] };
+    })[0],
+    ["review ERROR_CHANGED /commands/task.escalate/errors/AlreadyUrgent/when"],
+  );
+  // The status is for the clients, as before, and the condition is judged on its own.
+  assert.deepEqual(
+    bothWays((d) => {
+      errors(d, "task.finish").Finished = 422;
+    })[0],
+    [`review ERROR_CHANGED ${path}/when`, `breaking ERROR_CHANGED ${path}`],
+  );
+});
+
+test("totals, and a view that starts or stops giving groups", () => {
+  const byStatus = (d: any) => d.views["task.byStatus"];
+  const at = `${V}/task.byStatus`;
+  assert.deepEqual(
+    bothWays((d) => {
+      byStatus(d).totals.done = { op: "count" };
+    }),
+    [[`info OUTPUT_ADDED ${at}/totals/done`], [`breaking OUTPUT_REMOVED ${at}/totals/done`]],
+  );
+  const estimate = (d: any) => {
+    byStatus(d).totals.total_cost.field = "estimate";
+  };
+  const changed = [`review CHANGED ${at}/totals/total_cost`];
+  assert.deepEqual(bothWays(estimate), [changed, changed]);
+  assert.match(messagesOf("planner", estimate)[0]!, /Was sum of cost, is now sum of estimate\./);
+  // The name of a total is a name, whatever it is.
+  const named = structuredClone(docs.planner);
+  named.views["invoice.total"].totals = { name: { op: "count" } };
+  const other = structuredClone(named);
+  other.views["invoice.total"].totals.name = { op: "sum", field: "amount" };
+  assert.deepEqual(
+    diff(named, other).map((c) => `${c.level} ${c.code}`),
+    ["review CHANGED"],
+  );
+  // One more field gives other groups, and the order of the fields is the order of the groups.
+  assert.deepEqual(
+    bothWays((d) => byStatus(d).fields.push("owner_id")),
+    [[`breaking OUTPUT_ADDED ${at}/fields`], [`breaking OUTPUT_REMOVED ${at}/fields`]],
+  );
+  const two = structuredClone(docs.planner);
+  byStatus(two).fields = ["status", "owner_id"];
+  const turned = structuredClone(two);
+  byStatus(turned).fields.reverse();
+  assert.deepEqual(
+    diff(two, turned).map((c) => `${c.level} ${c.code} ${c.path}`),
+    [`info ORDER_CHANGED ${at}/fields`],
+  );
+  // In a view without totals it means nothing, as before.
+  assert.deepEqual(
+    bothWays((d) => d.views["task.dueSoon"].fields.reverse()),
+    [[], []],
+  );
+
+  for (const [edit, path] of [
+    [(d: any) => delete d.views["task.byOwner"].totals, `${V}/task.byOwner`],
+    [
+      (d: any) => {
+        const { tasks } = d.views["project.board"].include;
+        delete tasks.totals;
+        delete tasks.sort_by;
+      },
+      `${V}/project.board/include/tasks`,
+    ],
+  ] as const) {
+    const [stops, starts] = bothWays(edit);
+    assert.equal(stops![0], `breaking TYPE_CHANGED ${path}/totals`);
+    assert.equal(starts![0], `breaking TYPE_CHANGED ${path}/totals`);
+  }
+});
+
+test("what an id belongs to changes no behaviour on a value, and does on a stored field", () => {
+  for (const [edit, path] of [
+    [
+      (d: any) => delete d.commands["task.flag"].input.task_id.references,
+      "/commands/task.flag/input/task_id",
+    ],
+    [
+      (d: any) => delete d.commands["task.create"].output.task_id.references,
+      "/commands/task.create/output/task_id",
+    ],
+    [
+      (d: any) => delete d.events.TaskFinished.payload.task_id.references,
+      "/events/TaskFinished/payload/task_id",
+    ],
+  ] as const) {
+    const info = [`info TEXT_CHANGED ${path}/references`];
+    assert.deepEqual(bothWays(edit), [info, info]);
+  }
+  // A port too, and another change of the same port is still a review.
+  const port = (input: any) => {
+    const doc = structuredClone(docs.planner);
+    doc.ports = { Mail: { methods: { send: { input, output: {} } } } };
+    assert.deepEqual(validate(doc).errors, []);
+    return doc;
+  };
+  const uuid = { to: { type: "uuid" } };
+  const user = { to: { type: "uuid", references: "User" } };
+  const levels = (a: any, b: any) =>
+    diff(port(a), port(b)).map((c) => `${c.level} ${c.code} ${c.path}`);
+  const said = "info TEXT_CHANGED /ports/Mail/methods/send/input/to/references";
+  assert.deepEqual(levels(uuid, user), [said]);
+  assert.deepEqual(levels(user, { to: { ...uuid.to, optional: true } }), [
+    "review CHANGED /ports/Mail/methods",
+    said,
+  ]);
+  assert.deepEqual(
+    bothWays((d) => {
+      d.entities.Task.fields.owner_id.references = "Project";
+      d.views["task.byOwner"].include = {};
+      for (const name of ["task.assign", "task.create"])
+        delete d.commands[name].input.owner_id.references;
+    })[0]!.filter((line) => line.includes("/entities/Task/fields")),
+    ["review CHANGED /entities/Task/fields/owner_id/references"],
+  );
+});
+
+test("a stored list, the options of a set and the order of an enum", () => {
+  const E = "/entities/Task";
+  assert.deepEqual(
+    bothWays((d) => {
+      d.entities.Task.fields.labels = { type: "string", array: true };
+    }),
+    [[`info FIELD_ADDED ${E}/fields/labels`], [`data FIELD_REMOVED ${E}/fields/labels`]],
+  );
+  const one = structuredClone(docs.planner);
+  one.entities.Task.fields.labels = { type: "string" };
+  one.commands["task.create"].writes.Task.create.push("labels");
+  const many = structuredClone(one);
+  many.entities.Task.fields.labels.array = true;
+  assert.deepEqual(
+    diff(one, many).map((c) => `${c.level} ${c.code} ${c.path}`),
+    [`breaking TYPE_CHANGED ${E}/fields/labels`, `data TYPE_CHANGED ${E}/fields/labels`],
+  );
+
+  const options = "info DEFAULT_CHANGED /choice_sets/category/options";
+  assert.deepEqual(
+    bothWays((d) => {
+      d.choice_sets.category.options[0].label = "Roads";
+    }),
+    [[options], [options]],
+  );
+  assert.deepEqual(
+    bothWays((d) => delete d.choice_sets.category.options),
+    [[options], [options]],
+  );
+
+  const order = "info ORDER_CHANGED /types/Priority/values";
+  const turned = (d: any) => d.types.Priority.values.reverse();
+  assert.deepEqual(bothWays(turned), [[order], [order]]);
+  assert.match(messagesOf("planner", turned)[0]!, /sorted by this enum come in the new order/);
+  // A new value does not hide that the others have moved.
+  assert.deepEqual(bothWays((d) => turned(d).push("none"))[0], [
+    "info VALUE_ADDED /types/Priority",
+    order,
+  ]);
+  assert.deepEqual(bothWays((d) => d.types.Priority.values.splice(1, 0, "none"))[0], [
+    "info VALUE_ADDED /types/Priority",
+  ]);
 });

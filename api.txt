@@ -49,13 +49,30 @@ export declare function enumType(name: string, values: string[], options?: {
 }): EnumRef;
 export interface ChoiceSetInput {
     description?: string;
+    options?: {
+        key: string;
+        label: string;
+        color?: string;
+    }[];
     clients?: string[];
     managed_by_roles: string[];
 }
 export type ChoiceSetRef = Definition<"choice_set", ChoiceSetInput>;
 export declare const choiceSet: (name: string, def: ChoiceSetInput) => ChoiceSetRef;
+export type Total<F extends Fields> = {
+    op: "count";
+} | {
+    op: "sum";
+    field: FieldName<F>;
+};
 export interface IncludeInput {
     fields: string[];
+    totals?: Record<string, {
+        op: "count";
+    } | {
+        op: "sum";
+        field: string;
+    }>;
     where?: Condition | Condition[];
     include?: Record<string, IncludeInput>;
     sort_by?: {
@@ -64,21 +81,24 @@ export interface IncludeInput {
     }[];
     limit?: number;
 }
-export interface ViewInput<F extends Fields = Fields> {
+export interface ViewInput<F extends Fields = Fields, T extends string = never> {
     description?: string;
     from: EntityRef<F> | string;
     clients?: string[];
     params?: Fields;
     where?: Condition | Condition[];
     fields: FieldName<F>[];
+    totals?: {
+        [K in T]: Total<F>;
+    };
     include?: Record<string, IncludeInput>;
-    sort_by?: FieldName<F>[];
+    sort_by?: (FieldName<F> | NoInfer<T>)[];
     count?: boolean;
     default_limit?: number;
     max_limit?: number;
 }
-export type ViewRef = Definition<"view", ViewInput<any>>;
-export declare const view: <F extends Fields = Fields>(name: string, def: ViewInput<F>) => ViewRef;
+export type ViewRef = Definition<"view", ViewInput<any, any>>;
+export declare const view: <F extends Fields = Fields, T extends string = never>(name: string, def: ViewInput<F, T>) => ViewRef;
 export interface Write {
     readonly entity: string;
     readonly create?: string[];
@@ -98,7 +118,10 @@ export interface CommandInput {
     idempotency?: "none" | "optional" | "required";
     input?: Fields;
     output?: Fields;
-    errors?: Record<string, number>;
+    errors?: Record<string, number | {
+        status: number;
+        when: Condition;
+    }>;
     target?: {
         entity: EntityRef | string;
         by: string;
@@ -140,6 +163,7 @@ export interface ServiceInput {
         name: string;
         version: string;
         description?: string;
+        time_zone?: string;
     };
     clients: Record<string, ClientInput>;
     roles: string[];
@@ -164,6 +188,7 @@ export declare function compile(service: ServiceInput): VardDocument;
 export type Literal = string | number | boolean;
 export type Operand = {
     var: string;
+    days?: number;
 } | {
     lit: Literal | Literal[];
 };
@@ -197,6 +222,7 @@ declare const not: (arg: Condition) => Condition;
 export declare const e: {
     lit: (lit: Literal | Literal[]) => Operand;
     var: (path: string) => Operand;
+    today: (days?: number) => Operand;
     always: () => Condition;
     eq: (left: OperandInput, right: OperandInput) => Condition;
     neq: (left: OperandInput, right: OperandInput) => Condition;
@@ -232,6 +258,7 @@ export declare function diff(before: VardDocument, after: VardDocument): Change[
 
 // fields.d.ts
 import type { EntityRef, Named } from "./builders.ts";
+import type { Operand } from "./conditions.ts";
 export type OnDelete = "restrict" | "cascade" | "set_null";
 export type FieldKind = "text" | "number" | "decimal" | "ref" | "other";
 type Limit<K> = K extends "decimal" ? string : number;
@@ -243,7 +270,7 @@ export declare class Field<K extends FieldKind = FieldKind> {
     optional(): Field<K>;
     array(): Field<K>;
     unique(): Field<K>;
-    default(value: string | number | boolean): Field<K>;
+    default(value: string | number | boolean | Operand): Field<K>;
     describe(description: string): Field<K>;
     length(this: Field<"text">, min: number, max?: number): Field<"text">;
     maxLength(this: Field<"text">, max: number): Field<"text">;
@@ -274,7 +301,7 @@ export declare const f: {
 export {};
 
 // index.d.ts
-export { type ChoiceSetInput, type ChoiceSetRef, type ClientInput, type CommandInput, type CommandRef, choiceSet, command, defineService, type EntityInput, type EntityRef, type EnumRef, type EventRef, entity, enumType, event, type Fields, hasMany, type IncludeInput, type PortInput, type PortRef, port, type ServiceInput, type ViewInput, type ViewRef, view, type Write, write, } from "./builders.ts";
+export { type ChoiceSetInput, type ChoiceSetRef, type ClientInput, type CommandInput, type CommandRef, choiceSet, command, defineService, type EntityInput, type EntityRef, type EnumRef, type EventRef, entity, enumType, event, type Fields, hasMany, type IncludeInput, type PortInput, type PortRef, port, type ServiceInput, type Total, type ViewInput, type ViewRef, view, type Write, write, } from "./builders.ts";
 export { compile } from "./compile.ts";
 export { type Condition, e, type Operand, type OperandInput, type RelatedRow, } from "./conditions.ts";
 export { type Change, type ChangeCode, diff, type Level } from "./diff.ts";

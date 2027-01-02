@@ -1,6 +1,7 @@
 /** See chapter 2 of vard-format. */
 export type Literal = string | number | boolean;
-export type Operand = { var: string } | { lit: Literal | Literal[] };
+/** `days` moves the day of "request.today", see e.today(). No other variable can have it. */
+export type Operand = { var: string; days?: number } | { lit: Literal | Literal[] };
 export type Condition =
   | { lit: boolean }
   | { op: "and" | "or"; args: Condition[] }
@@ -34,6 +35,18 @@ function nearRoot(word: string): string | undefined {
   const lower = word.toLowerCase();
   if (lower === "user") return "actor";
   return ROOTS.find((root) => lower === root || lower === `${root}s`);
+}
+
+/**
+ * Why a text in a list is not a value, or undefined when it is one. Nobody who writes "row.owner_id"
+ * in a list means those words, and a rule with it would stop nobody. Only what starts exactly as a
+ * variable does is refused: a word that is nearly a root, such as "user.created" or "rows.csv", is
+ * an ordinary value, since a variable is never possible here.
+ */
+function variableInList(text: string): string | undefined {
+  const root = text.split(".")[0]!;
+  if (!PATH.test(text) || !(ROOTS.includes(root) || aliases.includes(root))) return undefined;
+  return `"${text}" is in a list, and a list holds fixed values, never variables. It would be compared as these words. To compare with several variables, write e.or(e.eq(..., "${text}"), ...). If you mean the text itself, wrap the whole list: e.lit([...]).`;
 }
 
 /**
@@ -72,9 +85,9 @@ function notAVariable(text: string): string | undefined {
   return `"${text}" is not a variable: it starts with "${root}", and a variable starts with ${ROOTS.slice(0, -1).join(", ")} or ${ROOTS.at(-1)}. ${fix} ${taken} ${meant}`;
 }
 
-function refuse(value: unknown, more = ""): void {
-  const mistake = typeof value === "string" ? notAVariable(value) : undefined;
-  if (mistake) throw new Error(mistake + more);
+function refuse(value: unknown, why: (text: string) => string | undefined): void {
+  const mistake = typeof value === "string" ? why(value) : undefined;
+  if (mistake) throw new Error(mistake);
 }
 
 function operand(value: OperandInput): Operand {
@@ -87,14 +100,13 @@ function operand(value: OperandInput): Operand {
     throw new Error(`A condition cannot compare with ${value}. Use e.isNull(...).`);
   }
   if (Array.isArray(value)) {
-    // A list is always values, also "row.status". What is refused alone is refused in a list.
-    for (const item of value) refuse(item, " In a list, wrap the whole list: e.lit([...]).");
+    for (const item of value) refuse(item, variableInList);
     return { lit: value };
   }
   if (typeof value === "object") return value;
   if (typeof value !== "string") return { lit: value };
   if (VARIABLE.test(value)) return { var: value };
-  refuse(value);
+  refuse(value, notAVariable);
   return { lit: value };
 }
 
@@ -118,6 +130,12 @@ export const e = {
   /** A fixed value, for a text that looks like a variable. */
   lit: (lit: Literal | Literal[]): Operand => ({ lit }),
   var: (path: string): Operand => ({ var: path }),
+  /**
+   * The day of the request in the time_zone of the service, or the day so many days later. Without
+   * a number it is the same as the text "request.today".
+   */
+  today: (days?: number): Operand =>
+    days === undefined || days === 0 ? { var: "request.today" } : { var: "request.today", days },
   always: (): Condition => ({ lit: true }),
   eq: compare("eq"),
   neq: compare("neq"),

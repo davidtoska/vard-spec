@@ -1,4 +1,5 @@
 import type { EntityRef, Named } from "./builders.ts";
+import type { Operand } from "./conditions.ts";
 import { refName, remember } from "./refs.ts";
 
 export type OnDelete = "restrict" | "cascade" | "set_null";
@@ -40,7 +41,7 @@ export class Field<K extends FieldKind = FieldKind> {
   optional(): Field<K> {
     return this.#with({ optional: true });
   }
-  /** A list of values. Only for params, inputs, outputs and payloads. */
+  /** A list of values. A stored list is never null, and starts empty. */
   array(): Field<K> {
     return this.#with({ array: true });
   }
@@ -48,8 +49,19 @@ export class Field<K extends FieldKind = FieldKind> {
   unique(): Field<K> {
     return this.#with({ unique: true });
   }
-  default(value: string | number | boolean): Field<K> {
-    return this.#with({ default: value });
+  /**
+   * A fixed value, or what it is at the time of the request: "request.today" or e.today(14) on a
+   * date, and "request.now" on a timestamp. On other types those texts are values.
+   */
+  default(value: string | number | boolean | Operand): Field<K> {
+    if (typeof value === "object" && value !== null) {
+      return this.#with({ default: "lit" in value ? value.lit : value });
+    }
+    // Neither text can be a date or a timestamp, so nothing that was a value is changed.
+    const variable =
+      (this.data.type === "date" || this.data.type === "timestamp") &&
+      (value === "request.today" || value === "request.now");
+    return this.#with({ default: variable ? { var: value } : value });
   }
   /** Text for people. API clients may see it. */
   describe(description: string): Field<K> {

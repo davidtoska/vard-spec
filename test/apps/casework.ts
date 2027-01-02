@@ -160,6 +160,14 @@ export default defineService({
       target: { entity: Case, by: "case_id" },
       writes: [write.delete(Case)],
     }),
+    command("user.delete", {
+      description: "The cases of the user stay, without an owner.",
+      access: caseworker,
+      idempotency: "none",
+      input: { user_id: f.uuid() },
+      target: { entity: User, by: "user_id" },
+      writes: [write.delete(User)],
+    }),
     command("case.flag", {
       description: "Anyone signed in can raise the priority of a case, even one they cannot read.",
       access: allow.authenticated(),

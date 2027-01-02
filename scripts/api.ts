@@ -1,7 +1,7 @@
 // Writes api.txt: everything the package offers in TypeScript. With --check it only compares.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const INTERNAL = ["cli.d.ts", "policy-diff.d.ts", "refs.d.ts"];
+const INTERNAL = ["advice.d.ts", "cli.d.ts", "policy-diff.d.ts", "refs.d.ts"];
 const text = readdirSync("dist")
   .filter((file) => file.endsWith(".d.ts") && !INTERNAL.includes(file))
   .sort()

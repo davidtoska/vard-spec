@@ -4,6 +4,7 @@ import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { type Diagnostic, type VardDocument, validate } from "vard-format";
+import { advice } from "./advice.ts";
 import { compile } from "./compile.ts";
 import { type Change, diff, type Level } from "./diff.ts";
 import { notListed } from "./refs.ts";
@@ -70,6 +71,9 @@ const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> 
     `Wrap the filter: e.given("${variable(doc, path) || "param.x"}", <the filter>). It then only counts when the param is sent.`,
   NULLABLE_IN_FORBID: (doc, path) => {
     const name = variable(doc, path) || "target.x";
+    if (/^\/commands\/[^/]+\/errors\//.test(path)) {
+      return `Write when: e.and(e.notNull("${name}"), <the comparison>). When null should stop the command too, say so: e.or(e.isNull("${name}"), <the comparison>).`;
+    }
     return `Write forbid.where(e.and(e.notNull("${name}"), <the comparison>)). For created_by_id, forbid.owner() without a field name writes this.`;
   },
   HIDDEN_FIELD: (doc, path) => {
@@ -189,6 +193,7 @@ async function build(args: string[]): Promise<number> {
   for (const line of report([...errors, ...warnings], doc)) console.error(line);
   for (const line of notListed(spec.default)) console.error(`warning: ${line}`);
   if (!valid) return 1;
+  for (const line of advice(doc)) console.error(`warning: ${line}`);
 
   const text = `${JSON.stringify(doc, null, 2)}\n`;
   if (values.check) {

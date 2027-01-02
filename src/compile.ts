@@ -28,21 +28,33 @@ forgetDefined(DEFAULT_USER);
 
 /** Keys that only have a meaning on an entity field. */
 const STORAGE_KEYS = ["unique", "on_delete"];
+/** What a stored list cannot be, and how it was written. */
+const LIST_CANNOT: [string, string][] = [
+  ["choice_set", "a list of f.choice()"],
+  ["nullable", ".nullable()"],
+  ["default", "given a .default()"],
+];
 
 function toField(field: Field, where: string, stored: boolean): Record<string, unknown> {
   if (field?.__kind !== "field") throw new Error(`${where} must be a field, such as f.string().`);
   const { target, ...data } = field.data;
   if (stored) {
-    for (const key of ["optional", "array"]) {
-      if (data[key]) {
-        const hint = key === "optional" ? "Use .nullable()." : "Use an entity of its own.";
-        throw new Error(`${where} is stored and cannot be .${key}(). ${hint}`);
+    if (data.optional) {
+      throw new Error(`${where} is stored and cannot be .optional(). Use .nullable().`);
+    }
+    if (data.array) {
+      const why =
+        target !== undefined ? "a list of f.ref()" : LIST_CANNOT.find(([k]) => k in data)?.[1];
+      if (why) {
+        throw new Error(
+          `${where} is a stored list, and cannot be ${why}. A stored list is never null, and starts empty. If that does not fit, use an entity of its own, with one row for each value.`,
+        );
       }
     }
     return target === undefined ? data : { ...data, references: target };
   }
   for (const key of STORAGE_KEYS) delete data[key];
-  return data;
+  return target === undefined ? data : { ...data, references: target };
 }
 
 const mapValues = <T, R>(items: Record<string, T> | undefined, fn: (item: T, key: string) => R) =>
@@ -145,6 +157,7 @@ const KEYS = {
     "params",
     "where",
     "fields",
+    "totals",
     "include",
     "sort_by",
     "count",

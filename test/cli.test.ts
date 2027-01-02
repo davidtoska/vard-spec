@@ -241,6 +241,107 @@ SERVICE(
   assert.equal(result.err.match(/In the spec: /g)!.length, 5);
 });
 
+test("the condition of an error has a hint of its own", () => {
+  const file = spec(
+    "when.ts",
+    `${PATIENT}SERVICE(
+  entities: [Patient],
+  views: [],
+  commands: [
+    command("patient.rename", {
+      access: allow.authenticated(),
+      input: { patient_id: f.ref(Patient), ends_on: f.date().optional(), starts_on: f.date() },
+      target: { entity: Patient, by: "patient_id" },
+      errors: { Backwards: { status: 422, when: e.lt("input.ends_on", "input.starts_on") } },
+    }),
+  ],
+)`,
+  );
+  const result = vard("build", file, "--out", "when.json");
+  assert.equal(result.code, 0, result.err);
+  assert.match(
+    result.err,
+    /^warning NULLABLE_IN_FORBID \/commands\/patient\.rename\/errors\/Backwards\/when\/left\r?\n {2}.*\r?\n {2}In the spec: Write when: e\.and\(e\.notNull\("input\.ends_on"\), .*e\.or\(e\.isNull\("input\.ends_on"\)/,
+  );
+});
+
+test("build warns about what is valid and hardly meant", () => {
+  const code = (
+    zone: string,
+  ) => `import { allow, command, defineService, e, entity, f, forbid, write } from "${pathToFileURL(join(root, "src/index.ts")).href}";
+const Depot = entity("Depot", {
+  fields: { name: f.string(), active: f.bool().default(true) },
+  visibility: {
+    row: allow.any(allow.self(), allow.authenticated()),
+    open: ["name"],
+    fields: { active: allow.owner() },
+  },
+});
+const Scan = entity("Scan", {
+  fields: { depot_id: f.ref(Depot), worker_id: f.ref("User"), code: f.uuid() },
+  visibility: {
+    row: { permit: allow.any(allow.owner("depot_id"), allow.owner("worker_id")), forbid: forbid.owner("code") },
+  },
+});
+const User = entity("User", { track_creator: false, fields: {}, visibility: { row: allow.self() } });
+export default defineService({
+  service: { id: "depots", name: "Depots", version: "1.0.0", time_zone: "${zone}" },
+  clients: { web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true } },
+  roles: ["member"],
+  entities: [User, Depot, Scan],
+  views: [],
+  commands: [
+    command("depot.edit", {
+      access: allow.authenticated(),
+      input: { depot_id: f.ref(Depot), name: f.string(), active: Depot.fields.active },
+      target: { entity: Depot, by: "depot_id" },
+      writes: [write.update(Depot, "name", "active")],
+    }),
+    // The default is what is wanted for a new row, and for another entity than the target.
+    command("depot.add", {
+      access: allow.authenticated(),
+      input: { name: f.string(), active: Depot.fields.active },
+      writes: [write.create(Depot, "name", "active"), write.update(Depot, "active")],
+    }),
+    command("scan.drop", {
+      access: allow.any(allow.owner("depot_id"), allow.self()),
+      input: { scan_id: f.ref(Scan) },
+      target: { entity: Scan, by: "scan_id" },
+      writes: [write.delete(Scan)],
+    }),
+  ],
+});
+`;
+  const file = join(dir, "advice.ts");
+  writeFileSync(file, code("Europe/Olso"));
+  const result = vard("build", file, "--out", "advice.json");
+  assert.equal(result.code, 0, result.err);
+  const lines = result.err.trim().split(/\r?\n/);
+  assert.deepEqual(
+    lines.map((line) => line.replace(/^warning: /, "").split(/, and |\. /)[0]),
+    [
+      'Node.js does not know the time zone "Europe/Olso" in service',
+      "Depot.visibility.row compares the id of a Depot with the caller's id",
+      'Scan.visibility.row compares "depot_id" with the caller\'s id',
+      'Scan.visibility.row compares "code" with the caller\'s id',
+      'depot.edit updates "active"',
+      'scan.drop.access compares "depot_id" with the caller\'s id',
+      "scan.drop.access compares the id of a Scan with the caller's id",
+    ],
+  );
+  assert.match(lines[2]!, /"depot_id" refers to Depot\..*f\.ref\(User\)/);
+  assert.match(lines[3]!, /"code" does not refer to User\./);
+  assert.ok(lines.every((line) => line.startsWith("warning: ")));
+  // --check says the same, and a zone that is known is not mentioned.
+  assert.equal(vard("build", file, "--out", "advice.json", "--check").err, result.err);
+  writeFileSync(file, code("Europe/Oslo"));
+  assert.doesNotMatch(vard("build", file, "--out", "advice.json").err, /time zone/);
+  // The apps and the example have nothing of the kind. Planner has the three it has on purpose.
+  const planner = vard("build", join(root, "test/apps/planner.ts"), "--out", "out/planner.json");
+  assert.doesNotMatch(planner.err, /^warning: /m);
+  assert.equal(planner.err.match(/^warning NULLABLE_IN_FORBID /gm)!.length, 3, planner.err);
+});
+
 test("a path through a relation stops the build, with the line it is on", () => {
   const file = spec(
     "path.ts",

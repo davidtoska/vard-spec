@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validate } from "vard-format";
 import caseworkApp from "vard-format/conformance/apps/casework/app.json" with { type: "json" };
+import plannerApp from "vard-format/conformance/apps/planner/app.json" with { type: "json" };
 import staffApp from "vard-format/conformance/apps/staff/app.json" with { type: "json" };
 import {
   allow,
+  choiceSet,
   command,
   compile,
   defineService,
@@ -20,11 +22,13 @@ import {
   write,
 } from "../src/index.ts";
 import casework from "./apps/casework.ts";
+import planner from "./apps/planner.ts";
 import staff from "./apps/staff.ts";
 
 test("the apps of the standard come out exactly as they are written there", () => {
   assert.deepEqual(compile(staff), staffApp);
   assert.deepEqual(compile(casework), caseworkApp);
+  assert.deepEqual(compile(planner), plannerApp);
 });
 
 const Note = entity("Note", {
@@ -352,19 +356,37 @@ test("a text with a dot that is not written as a variable is a value, as before"
   });
 });
 
-test("a text in a list, and the root in any case, follow the same rule", () => {
-  // A list is values: what is a variable alone is a value here, as before.
-  assert.deepEqual(e.in("row.text", ["row.status", "a.b", 1]), {
+test("a list holds values, and a text that starts as a variable is refused in it", () => {
+  // Words that are only nearly a root are values: a variable is never possible in a list.
+  const values = ["user.created", "rows.csv", "params.q", "Row.number", "a.b", "row", "row.", 1];
+  assert.deepEqual(e.in("row.kind", values), {
     op: "in",
-    left: { var: "row.text" },
-    right: { lit: ["row.status", "a.b", 1] },
+    left: { var: "row.kind" },
+    right: { lit: values },
   });
   assert.throws(
-    () => e.in("row.kind", ["open", "user.created"]),
-    /^Error: "user\.created" is not a variable.*The caller is "actor".*write e\.lit\("user\.created"\)\. In a list, wrap the whole list: e\.lit\(\[\.\.\.\]\)\.$/,
+    () => e.in("actor.id", ["row.owner_id", "row.helper_id"]),
+    /^Error: "row\.owner_id" is in a list, and a list holds fixed values, never variables\..*e\.or\(.*wrap the whole list: e\.lit\(\[\.\.\.\]\)\.$/,
   );
-  assert.throws(() => e.in("row.kind", ["row.a.b"]), /"row\.a\.b" is not a variable/);
-  assert.throws(() => e.in("row.kind", ["params.q"]), /Did you mean "param\.q"\?/);
+  for (const root of ["row", "target", "actor", "input", "param", "request"]) {
+    assert.throws(() => e.in("row.kind", ["open", `${root}.x`]), /holds fixed values/);
+  }
+  assert.throws(() => e.in("row.kind", ["row.a.b"]), /"row\.a\.b" is in a list/);
+  // An alias is known while its exists is written, and only then.
+  assert.throws(
+    () => e.exists("row.depot", "d", (d) => e.in(d.kind, ["d.code"])),
+    /"d\.code" is in a list/,
+  );
+  assert.doesNotThrow(() => e.in("row.kind", ["d.code"]));
+  assert.deepEqual(e.in("actor.id", e.lit(["row.owner_id"])), {
+    op: "in",
+    left: { var: "actor.id" },
+    right: { lit: ["row.owner_id"] },
+  });
+  assert.throws(
+    () => e.eq("row.kind", "user.created"),
+    /is not a variable.*e\.lit\("user\.created"\)/,
+  );
   for (const text of ["USER.name", "User.name"]) {
     assert.throws(
       () => e.eq("row.kind", text),
@@ -488,7 +510,195 @@ test("a tool may keep an object with __kind and def of its own under extensions"
   assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] });
 });
 
+test("today, with days, in a condition and as a default", () => {
+  assert.deepEqual(e.lte("row.due_on", "request.today"), e.lte("row.due_on", e.today()));
+  assert.deepEqual(e.today(0), { var: "request.today" });
+  assert.deepEqual(e.lte("row.due_on", e.today(14)), {
+    op: "lte",
+    left: { var: "row.due_on" },
+    right: { var: "request.today", days: 14 },
+  });
+  const Loan = (fields: any) =>
+    entity("Loan", { fields, visibility: { row: allow.authenticated() } });
+  const loans = (fields: any, time_zone?: string) =>
+    service({
+      service: { id: "loans", name: "Loans", version: "1.0.0", ...(time_zone && { time_zone }) },
+      entities: [Loan(fields)],
+      views: [],
+    });
+  const fields = {
+    lent_on: f.date().default("request.today"),
+    due_on: f.date().default(e.today(30)),
+    made_at: f.timestamp().default("request.now"),
+    // On another type the text is a value, as before. e.lit is the value itself too.
+    note: f.string().default("request.today"),
+    other: f.string().default(e.lit("request.now")),
+  };
+  const doc = compile(loans(fields, "Europe/Oslo"));
+  assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] });
+  assert.equal(doc.service.time_zone, "Europe/Oslo");
+  assert.deepEqual(
+    Object.values<any>(doc.entities.Loan.fields).map((field) => field.default),
+    [
+      { var: "request.today" },
+      { var: "request.today", days: 30 },
+      { var: "request.now" },
+      "request.today",
+      "request.now",
+    ],
+  );
+  const codes = (fields: any, zone?: string) =>
+    validate(compile(loans(fields, zone))).errors.map(
+      (x) => `${x.code} ${x.path.split("/").at(-1)}`,
+    );
+  assert.deepEqual(codes({ on: f.date().default("request.today") }), ["UNKNOWN_VARIABLE var"]);
+  // The wrong one of the two is told which to use, and not that it is no date.
+  const [wrong] = validate(compile(loans({ on: f.date().default("request.now") }, "UTC"))).errors;
+  assert.equal(wrong!.code, "INVALID_DEFAULT");
+  assert.match(wrong!.message, /Use "request\.today"/);
+  assert.deepEqual(codes({ on: f.string().default(e.today(1)) }, "UTC"), [
+    "INVALID_DEFAULT default",
+  ]);
+  assert.deepEqual(codes({ on: f.date().default(e.today(1.5)) }, "UTC"), ["SCHEMA days"]);
+  assert.throws(
+    () => compile(loans({ on: f.date().default(e.today(Number.NaN)) }, "UTC")),
+    /cannot be written as JSON: NaN/,
+  );
+});
+
+test("a stored list", () => {
+  const Company = (tags: any) =>
+    entity("Company", {
+      fields: { name: f.string(), tags },
+      visibility: { row: allow.authenticated(), open: ["name", "tags"] },
+    });
+  const tags = f.string().length(1, 40).array();
+  const companies = service({
+    entities: [Company(tags)],
+    views: [
+      view("company.list", {
+        from: "Company",
+        params: { tag: f.string().optional() },
+        where: e.given("param.tag", e.in("param.tag", "row.tags")),
+        fields: ["id", "name", "tags"],
+      }),
+    ],
+  });
+  const doc = compile(companies);
+  assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] });
+  assert.equal(doc.entities.Company.fields.tags.array, true);
+  const category = choiceSet("category", { managed_by_roles: ["member"] });
+  for (const [field, why] of [
+    [tags.nullable(), /cannot be \.nullable\(\)\./],
+    [f.int().default(1).array(), /cannot be given a \.default\(\)\./],
+    [f.ref("User").array(), /cannot be a list of f\.ref\(\)\./],
+    [f.choice(category).array(), /cannot be a list of f\.choice\(\)\./],
+  ] as const) {
+    const input = service({ entities: [Company(field)], views: [], choice_sets: [category] });
+    assert.throws(() => compile(input), why);
+    assert.throws(
+      () => compile(input),
+      /^Error: Company\.tags is a stored list.*an entity of its own/,
+    );
+  }
+});
+
+test("a value says which entity its id belongs to", () => {
+  const Depot = entity("Depot", { fields: {}, visibility: { row: allow.authenticated() } });
+  const Shipment = entity("Shipment", {
+    fields: { depot_id: f.ref(Depot).unique().onDelete("cascade") },
+    visibility: { row: allow.authenticated() },
+  });
+  const drop = (input: any) =>
+    service({
+      entities: [Depot, Shipment],
+      views: [
+        view("shipment.list", { from: Shipment, params: { at: f.ref(Depot) }, fields: ["id"] }),
+      ],
+      commands: [
+        command("shipment.drop", {
+          access: allow.authenticated(),
+          input,
+          output: { depots: f.ref(Depot).array() },
+          target: { entity: Shipment, by: "shipment_id" },
+          writes: [write.delete(Shipment)],
+        }),
+      ],
+      events: [event("Dropped", { payload: { depot_id: Shipment.fields.depot_id } })],
+    });
+  const doc = compile(drop({ shipment_id: f.ref(Shipment) }));
+  const uuid = { type: "uuid" };
+  assert.deepEqual(doc.views["shipment.list"].params.at, { ...uuid, references: "Depot" });
+  const { input, output } = doc.commands["shipment.drop"];
+  assert.deepEqual(input.shipment_id, { ...uuid, references: "Shipment" });
+  assert.deepEqual(output.depots, { ...uuid, array: true, references: "Depot" });
+  // What only matters for storage still does not follow along.
+  assert.deepEqual(doc.events.Dropped.payload.depot_id, { ...uuid, references: "Depot" });
+  assert.deepEqual(validate(doc).errors, []);
+
+  const { errors } = validate(compile(drop({ shipment_id: f.ref(Depot) })));
+  assert.deepEqual(
+    errors.map((x) => `${x.code} ${x.path}`),
+    ["INVALID_TARGET /commands/shipment.drop/target/by"],
+  );
+});
+
+test("totals, the condition of an error and the options of a set go into the document", () => {
+  const Deal = entity("Deal", {
+    fields: { stage: f.string(), amount: f.decimal(2) },
+    visibility: { row: allow.authenticated(), open: ["stage", "amount"] },
+  });
+  const deals = (totals: any) =>
+    service({
+      entities: [Deal],
+      views: [view("deal.pipeline", { from: Deal, fields: ["stage"], totals })],
+    });
+  const totals = { deals: { op: "count" }, value: { op: "sum", field: "amount" } };
+  const doc = compile(deals(totals));
+  assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] });
+  assert.deepEqual(doc.views["deal.pipeline"].totals, totals);
+  assert.deepEqual(errorsOf(deals({ value: { op: "sum", field: "stage" } })), ["INVALID_TOTAL"]);
+
+  const close = (when: any) =>
+    service({
+      commands: [
+        command("note.close", {
+          access: allow.authenticated(),
+          input: { note_id: f.ref(Note) },
+          target: { entity: Note, by: "note_id" },
+          errors: { Empty: { status: 409, when }, Other: 422 },
+        }),
+      ],
+    });
+  const closed = compile(close(e.eq("target.text", "")));
+  assert.deepEqual(closed.commands["note.close"].errors, {
+    Empty: {
+      status: 409,
+      when: { op: "eq", left: { var: "target.text" }, right: { lit: "" } },
+    },
+    Other: 422,
+  });
+  assert.deepEqual(validate(closed).errors, []);
+  // A rule is not a condition, and is never dropped without a word.
+  assert.throws(
+    () => compile(close(allow.owner())),
+    /errors\/Empty\/when .*an allow\.\* or forbid/,
+  );
+
+  const options = [{ key: "road", label: "Road", color: "#0a66c2" }];
+  const set = choiceSet("category", { managed_by_roles: ["member"], options });
+  assert.deepEqual(compile(service({ choice_sets: [set] })).choice_sets.category.options, options);
+});
+
 test("the types catch wrong field names", () => {
+  const totals = { notes: { op: "count" } } as const;
+  view("x", { from: Note, fields: ["text"], totals, sort_by: ["notes", "text"] });
+  // @ts-expect-error there is no such field or total
+  view("x", { from: Note, fields: ["text"], totals, sort_by: ["note"] });
+  // @ts-expect-error there is no such field to sum
+  view("x", { from: Note, fields: [], totals: { sum: { op: "sum", field: "txt" } } });
+  view("x", { from: "Note", fields: [], totals: { sum: { op: "sum", field: "any_name" } } });
+
   // @ts-expect-error there is no such field
   view("x", { from: Note, fields: ["txt"] });
   // @ts-expect-error a system field cannot be written

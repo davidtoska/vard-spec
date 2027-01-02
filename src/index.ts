@@ -21,6 +21,7 @@ export {
   type PortRef,
   port,
   type ServiceInput,
+  type Total,
   type ViewInput,
   type ViewRef,
   view,

@@ -22,10 +22,13 @@ Things refer to each other as objects (`from: Employee`) or by name (`from: "Emp
 | For all | Where |
 |---|---|
 | `.nullable()`, `.default(value)`, `.describe("...")` | everywhere |
+| `.array()` | everywhere. On an entity it gives a [stored list](#stored-lists) |
 | `.unique()` | entity fields |
-| `.optional()`, `.array()` | params, inputs, outputs and payloads |
+| `.optional()` | params, inputs, outputs and payloads |
 
 On an entity, `f.ref()` and `f.choice()` need a name that ends in `_id`, and give a relation: `owner_id` gives `owner`.
+
+In params, inputs, outputs and payloads, `f.ref(Project)` says which entity the id belongs to, and the name can be anything. Write it instead of `f.uuid()`: an interface then knows what to offer, and the build stops when the input that finds the target is the id of something else. The service does not look the row up because of it. An id of no such row is refused when it is stored.
 
 Fields can be reused with their limits, for example in a command: `title: Task.fields.title`. What only matters for storage, such as `.unique()`, does not follow along. `.nullable()` and `.default()` do.
 
@@ -41,7 +44,49 @@ f.string().pattern("[A-Z]{2}-[0-9]{3}"); // "AB-123", and nothing before or afte
 
 ### Dates and timestamps
 
-A date is a day without time and time zone, written `"2026-05-01"`. A timestamp comes back as UTC with milliseconds: `"2026-05-01T08:00:00.000Z"`. A caller sends a timestamp as an RFC 3339 time with a time zone, such as `"2026-05-01T10:00:00+02:00"`.
+A date is a day without time and time zone, written `"2026-05-01"`. The day of the request is [`"request.today"`](#today). A timestamp comes back as UTC with milliseconds: `"2026-05-01T08:00:00.000Z"`. A caller sends a timestamp as an RFC 3339 time with a time zone, such as `"2026-05-01T10:00:00+02:00"`.
+
+### Defaults
+
+`.default()` takes a fixed value. On a date it also takes the day of the request, and on a timestamp the time of it:
+
+| Written | On | Value |
+|---|---|---|
+| `.default("request.today")` | `f.date()` | The day of the request |
+| `.default(e.today(14))` | `f.date()` | The day 14 days later. `e.today(-14)` is 14 days before |
+| `.default("request.now")` | `f.timestamp()` | The time of the request |
+
+These work on entity fields, params and inputs. They are refused on an output and a payload, where nothing is filled in, so write `f.date()` there and not the field of the entity. On other types, such as `f.string()`, the same text is a value. `request.today` needs a [`time_zone`](#today).
+
+```ts
+entity("Loan", {
+  fields: { lent_on: f.date().default("request.today"), due_on: f.date().default(e.today(30)) },
+  visibility: { row: allow.authenticated(), open: ["lent_on", "due_on"] },
+});
+```
+
+### Stored lists
+
+`.array()` on an entity field stores a list of short values, such as tags. A view finds the rows that have a value with `e.in`, and the list goes on the right:
+
+```ts
+const Company = entity("Company", {
+  fields: { name: f.string().length(1, 120), tags: f.string().length(1, 40).array() },
+  visibility: { row: allow.authenticated(), open: ["name", "tags"] },
+});
+
+view("company.list", {
+  from: Company,
+  params: { tag: f.string().optional() },
+  where: e.given("param.tag", e.in("param.tag", "row.tags")),
+  fields: ["id", "name", "tags"],
+});
+```
+
+- The list is never `null`, and starts empty. `write.create` need not name it.
+- Limits such as `.length(1, 40)` hold for each value. The order is kept, and the same value may come twice. At most 1000 values.
+- A change replaces the whole list.
+- It cannot be `.nullable()` or `.unique()`, have a `.default()`, or be sorted by, and `f.ref()`, `f.choice()`, `f.json()` and `f.file()` cannot be lists. For a list of those, use an entity of its own, with one row for each value.
 
 ### Decimals
 
@@ -88,6 +133,8 @@ entity("Ticket", {
 
 An enum has fixed values, and code can depend on them. A choice set is a list of options that those with a role in `managed_by_roles` change while the service runs. It may also have a `description`, and `clients` as described under [clients](#clients).
 
+**Rows that are sorted by an enum come in the order its values are written.** Declare them in the order you want them: low, normal, high, urgent. `e.lt` and `e.gt` do not work on an enum, since a new value in the middle would change an access rule. Write `e.in` with the values.
+
 List them in `defineService`, under `types` and `choice_sets`. `f.enum()` takes the enum, not a list of values: make it with `enumType` first.
 
 ### The options of a choice set
@@ -101,6 +148,20 @@ view("ticket.list", {
   include: { label: { fields: ["key", "label", "color"] } },
 });
 ```
+
+`options` gives the set something to start with:
+
+```ts
+choiceSet("area", {
+  managed_by_roles: ["admin"],
+  options: [
+    { key: "road", label: "Road" },
+    { key: "water", label: "Water", color: "#0a66c2" },
+  ],
+});
+```
+
+Each time the service starts, the options whose `key` is missing are added. One that is there is never changed, so this never undoes what an administrator did. A label is data in one language. For a fixed list that is shown in several languages, use an enum.
 
 An option cannot be deleted. It is archived, by setting `active` to `false`. A row that already has an archived option keeps it, and views still show it. A command that gets an archived option in its input answers `422 OptionArchived`, and one that gets an id that is not an option of the set answers `422 InvalidOption`.
 
@@ -167,7 +228,7 @@ access: { permit: allow.role("hr"), forbid: forbid.owner("user_id") } // not you
 
 In visibility, the rules look at the row. In a command, they look at its target.
 
-`allow.self()` compares the `id` of the row with the caller's id. On any other entity than `User` it is never true, and `vard build` does not say so. `allow.owner("depot_id")` is the same mistake when `depot_id` refers to a depot: an id of a depot is never the caller's id. Both let nobody through, so nothing leaks, but the rule does not do what it says.
+`allow.self()` compares the `id` of the row with the caller's id. On any other entity than `User` it is never true. `allow.owner("depot_id")` is the same mistake when `depot_id` refers to a depot: an id of a depot is never the caller's id. Both let nobody through, so nothing leaks, but the rule does not do what it says. `vard build` warns about both, and about the same with `forbid`, which then stops nobody.
 
 One rule goes where a rule is asked for, not a list. There are two ways to say "one of these":
 
@@ -206,7 +267,7 @@ The operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `in`, `contains`, `star
 
 A text such as `"row.status"` or `"actor.id"` is a variable, and any other text is a value. If a value looks like a variable, write `e.lit("row.status")`. `e.var("row.status")` says that it is a variable, for a name that is built in code.
 
-A variable is one of `actor`, `request`, `input`, `target`, `row` and `param`, one dot, and a name. `actor` has `id`, `role` and `kind`, and `request` has `now`. A variable never goes through a relation. To read a field of a related row, use `e.exists`:
+A variable is one of `actor`, `request`, `input`, `target`, `row` and `param`, one dot, and a name. `actor` has `id`, `role` and `kind`, and `request` has `now` and [`today`](#today). A variable never goes through a relation. To read a field of a related row, use `e.exists`:
 
 ```ts
 // Not e.eq("row.project.status", "open"): a variable has one dot.
@@ -222,9 +283,33 @@ A text that is written as a path, and is not a variable, stops the build, since 
 | `"user.name"`, `"User.name"` | The caller is `actor` |
 | `"p.status"` as text inside `e.exists(..., "p", ...)` | The related row is the argument of the function: `p.status` without quotes |
 
-The message says what to write. If you mean the text itself, write `e.lit("user.name")`. The same holds for a text in a list: `e.in("row.kind", ["user.created"])` is refused, and `e.lit(["user.created"])` is the list itself. Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value, and nothing warns about it.
+The message says what to write. If you mean the text itself, write `e.lit("user.name")`.
+
+A list holds fixed values, and never variables. So `e.in("actor.id", ["row.owner_id"])` is refused: write `e.eq("actor.id", "row.owner_id")`, and `e.or(...)` for several. Only a text that starts exactly with one of the six words, or with the name of an `e.exists` around it, and a dot, is refused in a list. `e.in("row.kind", ["user.created", "rows.csv"])` is a list of two texts. To have such a text in a list, wrap the whole list: `e.lit(["row.created"])`.
+
+Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value, and nothing warns about it.
 
 `e.contains` and `e.startsWith` do not tell capital letters from small ones: `"DUN"` matches `"Dune"`. `%` and `_` stand for themselves. `e.eq` and the other comparisons do tell them apart.
+
+### Today
+
+`"request.today"` is the day of the request, and can be compared with a date. `e.today(14)` is the day 14 days later in the calendar, and `e.today(-7)` the day a week before:
+
+```ts
+view("task.dueSoon", {
+  from: Task,
+  where: [e.gte("row.due_on", "request.today"), e.lte("row.due_on", e.today(14))],
+  fields: ["id", "due_on"],
+});
+```
+
+Which day it is depends on where you are, so the service must have a `time_zone`, a name such as `"Europe/Oslo"` or `"UTC"`. Without it, the build stops when `request.today` is used. It is the same for every caller, and nobody can choose the day by sending it. `vard build` warns when Node.js does not know the name.
+
+`request.today` can be used in a view, in `visibility`, in `access`, in the `when` of an [error](#errors-of-a-command) and as a [default](#defaults). It cannot be used in an invariant, since a row does not change because a day has passed. `request.now` is a timestamp, and cannot be compared with a date.
+
+Days from a field or an input cannot be added: `e.today()` takes a number. Work such a date out in the handler, and store it.
+
+### More conditions
 
 `e.always()` is a condition that is always true. `e.given` is shown under [views](#views).
 
@@ -249,8 +334,9 @@ view("task.list", {
 | `params` | Values the caller can send |
 | `where` | One condition, or a list where all must hold |
 | `fields` | The fields to return |
+| `totals` | Counts and sums, see [counting and summing](#counting-and-summing) |
 | `include` | Related rows to return, by relation name |
-| `sort_by` | The fields the caller may sort by |
+| `sort_by` | The fields and totals the caller may sort by |
 | `count` | `true` lets callers ask for the number of rows |
 | `default_limit`, `max_limit` | Rows per page. 25 and 100 when left out |
 
@@ -279,6 +365,74 @@ The `visibility` of the related entity holds in an include too. A related row th
 
 A view has no access rules, and `where` is not a lock. Put what people must not see in the entity's `visibility`.
 
+### Counting and summing
+
+`totals` counts the rows, or sums a field of them. The rows that have the same values in `fields` become one:
+
+```ts
+const Deal = entity("Deal", {
+  fields: { stage: f.string(), amount: f.decimal(2) },
+  visibility: { row: allow.authenticated(), open: ["stage", "amount"] },
+});
+
+view("deal.pipeline", {
+  from: Deal,
+  fields: ["stage"],
+  totals: { deals: { op: "count" }, value: { op: "sum", field: "amount" } },
+  sort_by: ["stage", "value"],
+});
+// { "stage": "offer", "deals": 4, "value": "120000.00" }
+```
+
+- With `fields: []`, everything becomes one row, also when there is nothing to count.
+- Only the rows that the caller may see are counted. A sum is left out of the answer when the caller may not read one of the values behind it.
+- Rows are grouped by fields in `open`, and not by `id` or a list. An `int` or a `decimal` can be summed. A total cannot have the name of a field of the entity.
+- There is no average, smallest or largest, and no grouping by month. For months, store a field for the period and group by it.
+
+An include of a relation made with `hasMany` can have `totals` too. That gives a number for each row:
+
+```ts
+entity("Route", {
+  fields: { name: f.string() },
+  relations: {
+    hikes: hasMany("Hike", "route_id"),
+    // The same rows once more, to count them in another way.
+    long_hikes: hasMany("Hike", "route_id"),
+  },
+  visibility: { row: allow.authenticated(), open: ["name"] },
+});
+
+view("route.list", {
+  from: "Route",
+  fields: ["id", "name"],
+  include: {
+    hikes: { fields: [], totals: { count: { op: "count" } } },
+    long_hikes: {
+      fields: [],
+      where: e.gt("row.km", 20),
+      totals: { count: { op: "count" } },
+    },
+  },
+});
+// { "id": "...", "name": "North", "hikes": { "count": 12 }, "long_hikes": { "count": 3 } }
+```
+
+Two counts of the same rows, such as all tasks and the open ones, are two relations with the same foreign key, each with its own `where` in the include.
+
+### A list for some roles
+
+Who may see a row is said in `visibility`. Sometimes a role may see the rows, and has no use for the list of them. Say so in the `where` of the view:
+
+```ts
+view("task.report", {
+  from: Task,
+  where: e.in("actor.role", ["lead", "admin"]),
+  fields: ["title", "status"],
+});
+```
+
+The service tells each caller which views and commands it can ever use, and a screen leaves out the others. This view then leaves the menu for everyone else. It narrows, and it is not a lock: those who may see the rows can still read them through another view. What must be secret goes in `visibility`.
+
 ## Commands
 
 ```ts
@@ -297,7 +451,7 @@ command("task.setStatus", {
 | `clients` | Who may use it, see [clients](#clients) |
 | `idempotency` | `"none"`, `"optional"` or `"required"`. `"optional"` when left out |
 | `input`, `output` | Fields |
-| `errors` | The command's own error codes, each with a status from 400 to 499: `{ TaskClosed: 409 }` |
+| `errors` | The command's own error codes, each with a status from 400 to 499, and maybe a condition. See [errors](#errors-of-a-command) |
 | `target` | The row the command is about |
 | `reads` | Entities the handler may read, besides those it writes and the target |
 | `writes` | Everything the handler may change |
@@ -315,6 +469,60 @@ command("task.setStatus", {
 | `allow_hidden` | `true` lets the caller act on a row they cannot read. `access` alone then decides |
 
 `allow_hidden` has a price. Without it, a row that the caller cannot see gives `404 NotFound`, the same answer as a row that does not exist. With it, that check is skipped: a caller that `access` refuses gets `403 Forbidden` for a row that exists and `404 NotFound` for one that does not, and can so tell a hidden row from a missing one. Use it only when `access` should decide alone.
+
+### Errors of a command
+
+An error is a code of your own with a status. With `when`, the service stops the command with that code itself, before the handler:
+
+```ts
+command("task.reopen", {
+  access: allow.owner("assignee_id"),
+  input: { task_id: f.ref(Task) },
+  target: { entity: Task, by: "task_id" },
+  errors: {
+    // The service checks this one. A screen can leave the button out.
+    NotDone: { status: 409, when: e.neq("target.status", "done") },
+    // Only the handler can find this out.
+    TooManyOpen: 409,
+  },
+  writes: [write.update(Task, "status")],
+});
+```
+
+Write a `when` for every rule about state that can be written as a condition. An `if` in the handler says the same, but nobody can see it: not the one who reviews the document, and not a screen that would leave out a button that is always refused. A `when` can read what `access` can: `input`, `target`, `actor`, `request` and related rows with `e.exists`.
+
+Where does a rule go?
+
+| The rule is about | Where |
+|---|---|
+| Who may see | `visibility` of the entity |
+| Who may run it | `access` |
+| When it cannot be run, because of the state, the input, the day or related rows | `when` of an error |
+| What is true of every stored row | An invariant |
+| Something that must be counted or worked out | The handler, with an error without `when` |
+
+**The command stops also when the condition is unknown.** A comparison with `null` is unknown, so an input that may be left out needs a check. `vard build` warns about it:
+
+```ts
+command("trip.plan", {
+  access: allow.authenticated(),
+  input: { starts_on: f.date(), ends_on: f.date().optional() },
+  errors: {
+    Backwards: {
+      status: 422,
+      // Without notNull, every trip without an end would be refused.
+      when: e.and(e.notNull("input.ends_on"), e.lt("input.ends_on", "input.starts_on")),
+    },
+    InThePast: { status: 422, when: e.lt("input.starts_on", "request.today") },
+  },
+});
+```
+
+When several errors stop the command, the code that comes first in the alphabet is given. The caller must first get through `access`, and is told nothing about the state before that.
+
+An invariant that a user can break should have a `when` too. The answer for an invariant does not say which one it was, and an error has a code that the interface can put into words.
+
+A caller can try many inputs. An `access` or a `when` that compares an input with a field the caller may not read lets them find that field. Do such a comparison in the handler.
 
 ## Events and ports
 
@@ -342,7 +550,7 @@ Both may have a `description`, and so may each method of a port. List them in `d
 
 ```ts
 const service = defineService({
-  service: { id: "tasks", name: "Tasks", version: "1.0.0" },
+  service: { id: "tasks", name: "Tasks", version: "1.0.0", time_zone: "Europe/Oslo" },
   clients: { web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true } },
   roles: ["member", "admin"],
   types: [Status],
@@ -357,7 +565,7 @@ const doc = compile(service);
 const changes = diff(doc, compile({ ...service, roles: ["member", "admin", "guest"] }));
 ```
 
-`types`, `choice_sets`, `events`, `ports` and `extensions` may be left out. Everything that is used must be listed: an entity, enum, choice set, event or port that a field, view or command was given as an object, but that is not in its list, stops `vard build` with its name and who uses it. `extensions` has one key for each tool that keeps data of its own in the document. It never changes how the service behaves.
+`time_zone` decides [which day it is](#today), and may be left out when nothing asks. `types`, `choice_sets`, `events`, `ports` and `extensions` may be left out. Everything that is used must be listed: an entity, enum, choice set, event or port that a field, view or command was given as an object, but that is not in its list, stops `vard build` with its name and who uses it. `extensions` has one key for each tool that keeps data of its own in the document. It never changes how the service behaves.
 
 `compile` gives the document as `vard build` writes it, without checking it. Check it with `validate` from vard-format. `diff` compares two documents that are valid, and gives the same changes as `vard diff --json`.
 
@@ -464,7 +672,7 @@ const phone = Person.fields.phone.optional();
 
 ### A default follows the field into an input
 
-An entity field with `.default()` keeps the default when it is reused as an input. An input with a default is filled in when the caller leaves it out. In a command that updates, the stored value would then be set back to the default. Declare such an input again, without the default:
+An entity field with `.default()` keeps the default when it is reused as an input. An input with a default is filled in when the caller leaves it out. In a command that updates, the stored value would then be set back to the default. `vard build` warns about it. Declare such an input again, without the default:
 
 ```ts
 const Job = entity("Job", {
@@ -496,7 +704,7 @@ To let them through, write `forbid.where(e.and(e.notNull("actor.role"), e.eq("ac
 
 ### A list on the right of `e.in`
 
-`e.in` takes a list of fixed values, or a param or input that is a list. The list is on the right:
+`e.in` takes a list of fixed values, or a param, an input or a [stored field](#stored-lists) that is a list. The list is on the right:
 
 ```ts
 view("task.byTitle", {
@@ -515,20 +723,9 @@ A view or a command without `clients` is only offered to the clients with `defau
 view("task.forAll", { from: Task, clients: ["web", "assistant"], fields: ["title"] });
 ```
 
-### There is no "today"
+### A date is not compared with `request.now`
 
-`request.now` is a timestamp, and a date cannot be compared with a timestamp: `vard build` answers `TYPE_MISMATCH`. Nothing in a condition gives the date of today. Let the caller send it:
-
-```ts
-view("task.due", {
-  from: Task,
-  params: { today: f.date() },
-  where: e.lte("row.due_on", "param.today"),
-  fields: ["title"],
-});
-```
-
-A rule in `visibility` cannot read a param, so it cannot depend on the day. A field that is a timestamp, such as `created_at`, can be compared with `request.now` in a `where` and in a rule.
+`request.now` is a timestamp, and a date cannot be compared with a timestamp: `vard build` answers `TYPE_MISMATCH`. Use [`request.today`](#today) for a date, and `request.now` for a timestamp such as `created_at`. Do not let the caller send the day, except as a filter: a caller who sends the day can choose it.
 
 ### A rule with `row.` must be written again for a command
 
@@ -575,6 +772,13 @@ So an empty list does not tell you that the rule is right. Test a view with a ca
 
 `vard check` takes a document, such as `vard.json`. It cannot read a spec. `vard build` checks the spec before it writes the document. To check without writing, for example in CI, use `vard build --check`. It also fails when `vard.json` is not up to date.
 
+These are warnings that only `vard build` gives, and they do not change the exit code:
+
+- something that is [defined and not listed](#lists-from-several-files),
+- a `time_zone` that Node.js does not know,
+- an input with a default, in a command that [updates the field of the same name](#a-default-follows-the-field-into-an-input) on its target,
+- `allow.self()` on another entity than `User`, and `allow.owner(field)` on a field that does not refer to `User`.
+
 When the same message holds for several places, `vard build` prints it once, with the other places under it. One wrong letter in a rule that twenty commands share is one message with twenty places.
 
 ### Lists from several files
@@ -615,6 +819,8 @@ The changes are sorted into four levels:
 **The exit code of `vard diff` is 0 also when it finds changes that need a review.** It is only 1 when `--fail-on` names a level that was found: `vard diff old.json vard.json --fail-on review`. A script or an AI that reads the exit code must give `--fail-on`, or read the output.
 
 When it cannot prove that a rule became stricter, it asks for a review with the code `ACCESS_WIDENED`. That does not always mean that more get through: the message says when `vard diff` cannot tell, and lists the conditions that were added and removed. A renamed field looks like one that is removed and one that is new.
+
+A rule that goes from `e.today(14)` to `e.today(365)` is another rule, and is reviewed. So is an error that loses its `when`, or gets one that may stop less, and another `time_zone`.
 
 ## Reporting what was in the way
 

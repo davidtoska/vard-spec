@@ -55,7 +55,10 @@ They do not change the exit code.
 - A command that has an input with a default, and updates the field of the same name on its target: a caller who leaves it out sets the stored value back.
 - `allow.self()` and `forbid.self()` on another entity than `User`, and `allow.owner(field)` and `forbid.owner(field)` on a field that does not refer to `User`.
 
-`NULLABLE_IN_FORBID` for the `when` of an error gets a line that starts with `In the spec:`.
+- A `where` of a view or an include that can never give a row to a role that may see the rows, because it reads a field that the role may never read. Such a field is `null` there, and the list was empty without a word. Nothing is said when a rule depends on the row.
+- The name of a field without `row.` in front, first in a comparison with a variable: `e.contains("receiver", "param.q")` compared with that word.
+
+An include without `fields`, and a view that sorts by `"student.name"`, get a line that says what to write. `NULLABLE_IN_FORBID` for the `when` of an error gets a line that starts with `In the spec:`.
 
 ### A spec that built before is now refused: a text written as a path
 
@@ -74,7 +77,7 @@ In a list, a text is refused when its first word is exactly one of the six words
 
 This also stops a text that was meant as a value: in a comparison, the name of an event such as `"user.created"`, or of a file such as `"rows.csv"` or `"input.data.json"`. If your spec has such a text on purpose, wrap it in `e.lit(...)`: the document is then the same as before. If it was a mistake, the rule never did what it says, and the fix gives another document. Read the difference with `vard diff`.
 
-A field name without `row.` in front, such as `e.contains("receiver", "param.q")`, is still a value, and nothing warns about it. The language cannot tell it from a word.
+A field name without `row.` in front, such as `e.contains("receiver", "param.q")`, is still a value, since the language cannot tell it from a word. When it comes first in the comparison, `vard build` [warns](#new-warnings-in-vard-build).
 
 ### Messages from `vard build`
 

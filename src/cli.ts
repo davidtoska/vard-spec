@@ -81,6 +81,22 @@ const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> 
     const field = typeof name === "string" && /^\w+$/.test(name) ? `"${name}"` : "the field";
     return `Add ${field} to open: [...] in the visibility of its entity, or give it a rule under fields: { ... }. This also holds for version, created_at, updated_at and created_by_id.`;
   },
+  SCHEMA: (doc, path) => {
+    const fields = lookup(doc, path);
+    if (!/^\/views\/.*\/fields$/.test(path) || !Array.isArray(fields) || fields.length > 0) {
+      return undefined;
+    }
+    const node = lookup(doc, path.slice(0, -"/fields".length)) as { include?: object };
+    const inner = Object.keys(node.include ?? {})[0];
+    if (inner === undefined) return 'Name at least one field, such as fields: ["id"].';
+    return `Name at least one field. When only the include inside is wanted, name the reference that leads to it, such as fields: ["${inner}_id"], or "id" when "${inner}" is made with hasMany.`;
+  },
+  INVALID_NAME: (doc, path) => {
+    const name = lookup(doc, path);
+    if (!/^\/views\/[^/]+\/sort_by\/\d+$/.test(path) || typeof name !== "string") return undefined;
+    if (!name.includes(".")) return undefined;
+    return 'Make the view from the entity that has the field, and choose its rows with e.exists: see "Sorting by a field of a related row" in docs/guide.md.';
+  },
   CLIENT_ALWAYS_DENIED: (doc, path) => {
     const command = /^\/commands\/[^/]+/.exec(path)?.[0];
     const forbids = command ? lookup(doc, `${command}/access/forbid`) : undefined;

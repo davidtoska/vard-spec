@@ -560,3 +560,240 @@ test("every option in --help is in the documentation, and works", () => {
   assert.equal(vard("build", "--help").out, help);
   assert.equal(vard("-h").out, help);
 });
+
+/** The lines that only vard build gives, without the word in front. */
+const advised = (err: string) =>
+  err
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("warning: "))
+    .map((line) => line.slice("warning: ".length));
+
+test("a where on a field that a role may never read is warned about, and nothing else is", () => {
+  const code = (
+    userRule: string,
+    views: string,
+  ) => `import { allow, defineService, e, entity, f, forbid, hasMany, view } from "${pathToFileURL(join(root, "src/index.ts")).href}";
+const User = entity("User", {
+  track_creator: false,
+  fields: { name: f.string() },
+  relations: { applications: hasMany("Application", "user_id") },
+  visibility: { row: allow.public(), open: ["name"] },
+});
+const Application = entity("Application", {
+  fields: { user_id: f.ref(User), score: f.int(), note: f.string().nullable(), text: f.string() },
+  visibility: {
+    row: allow.any(allow.role("recruiter", "manager"), allow.owner("user_id")),
+    open: ["text"],
+    fields: {
+      user_id: ${userRule},
+      score: { permit: allow.authenticated(), forbid: forbid.role("candidate") },
+      note: allow.role("recruiter"),
+    },
+  },
+});
+const view_ = (name, where, more = {}) => view(name, { from: Application, clients: ["web"], where, fields: ["id"], ...more });
+export default defineService({
+  service: { id: "jobs", name: "Jobs", version: "1.0.0" },
+  clients: {
+    web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true },
+    open: { label: "Open", auth: "none", actor_kind: "anonymous" },
+  },
+  roles: ["recruiter", "manager", "candidate"],
+  entities: [User, Application],
+  views: [${views}],
+  commands: [],
+});
+`;
+  const build = (userRule: string, views: string) => {
+    const file = join(dir, "filters.ts");
+    writeFileSync(file, code(userRule, views));
+    const result = vard("build", file, "--out", "filters.json");
+    assert.equal(result.code, 0, result.err);
+    return advised(result.err).map((line) => line.split(", which they")[0]);
+  };
+  const mine = `view_("application.mine", e.eq("row.user_id", "actor.id"))`;
+  const recruiter = `allow.role("recruiter")`;
+  const own = `allow.any(allow.role("recruiter"), allow.owner("user_id"))`;
+  assert.deepEqual(build(recruiter, mine), [
+    'application.mine never gives a row to the roles "manager", "candidate": its where reads Application.user_id',
+  ]);
+  // A rule that depends on the row may let the caller read it.
+  assert.deepEqual(build(own, mine), []);
+
+  // A forbid that always stops the role, and two fields that each stop it.
+  assert.deepEqual(
+    build(
+      own,
+      `view_("a.b", [e.gt("row.score", 3), e.notNull("row.note"), e.eq("row.text", "x")])`,
+    ),
+    [
+      'a.b never gives a row to the role "manager": its where reads Application.note',
+      'a.b never gives a row to the role "candidate": its where reads Application.note and Application.score',
+    ],
+  );
+  // Each of these can give a row, or is said to be for somebody else.
+  for (const where of [
+    `[e.eq("actor.role", "recruiter"), e.eq("row.note", "x")]`,
+    `e.in("actor.role", ["recruiter"])`,
+    `e.or(e.eq("row.note", "x"), e.eq("row.text", "x"))`,
+    `e.isNull("row.note")`,
+    `e.given("param.q", e.eq("row.note", "param.q"))`,
+  ]) {
+    assert.deepEqual(
+      build(own, `view_("a.b", ${where}, { params: { q: f.string().optional() } })`),
+      [],
+    );
+  }
+  // not(unknown) is unknown, and so is a comparison with two hidden fields.
+  for (const where of [`e.not(e.eq("row.note", "x"))`, `e.neq("row.note", "row.text")`]) {
+    assert.equal(build(own, `view_("a.b", ${where})`).length, 1, where);
+  }
+
+  // Through e.exists: a field of the related row, and the reference that leads to it.
+  const people = (where: string, clients = '"web"') =>
+    `view("user.some", { from: User, clients: [${clients}], where: ${where}, fields: ["name"] })`;
+  const through = `e.exists("row.applications", "a", (a) => e.eq(a.text, "x"))`;
+  assert.deepEqual(build(recruiter, people(through)), [
+    'user.some never gives a row to the roles "manager", "candidate": its where reads Application.user_id',
+  ]);
+  assert.deepEqual(build(own, people(through)), []);
+  assert.deepEqual(build(recruiter, people(`e.not(${through})`)), []);
+  assert.deepEqual(
+    build(own, people(`e.exists("row.applications", "a", (a) => e.eq(a.note, "x"))`)),
+    [
+      'user.some never gives a row to the roles "manager", "candidate": its where reads Application.note',
+    ],
+  );
+  // A caller who can see no related row at all is not stopped by a field.
+  assert.deepEqual(build(own, people(through, '"open"')), []);
+
+  // In an include, only those who get to it are named.
+  const include = (where: string) =>
+    `view("user.list", { from: User, clients: ["web", "open"], fields: ["name"], include: { applications: { fields: ["id"], where: ${where} } } })`;
+  assert.deepEqual(build(recruiter, include(`e.eq("row.note", "x")`)), []);
+  assert.deepEqual(build(own, include(`e.eq("row.note", "x")`)), [
+    'user.list.include.applications never gives a row to the roles "manager", "candidate": its where reads Application.note',
+  ]);
+});
+
+test("a caller who is not signed in is named too, and a role that gets rows elsewhere is not", () => {
+  const file = spec(
+    "anonymous.ts",
+    `const Post = entity("Post", {
+  fields: { text: f.string(), draft: f.bool(), hidden: f.bool() },
+  visibility: {
+    row: allow.public(),
+    open: ["text"],
+    fields: { draft: allow.authenticated(), hidden: allow.actorKind("agent") },
+  },
+});
+export default defineService({
+  service: { id: "posts", name: "Posts", version: "1.0.0" },
+  clients: {
+    web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true },
+    bot: { label: "Bot", auth: "api_key", actor_kind: "agent" },
+    open: { label: "Open", auth: "none", actor_kind: "anonymous" },
+  },
+  roles: ["member"],
+  entities: [Post],
+  views: [
+    view("post.list", { from: Post, clients: ["web", "open"], where: e.eq("row.draft", false), fields: ["text"] }),
+    view("post.hidden", { from: Post, clients: ["web", "bot"], where: e.eq("row.hidden", false), fields: ["text"] }),
+  ],
+  commands: [],
+});
+`,
+  );
+  const lines = advised(vard("build", file, "--out", "anonymous.json").err);
+  assert.equal(lines.length, 1);
+  assert.match(
+    lines[0]!,
+    /^post\.list never gives a row to callers who are not signed in: .*Post\.draft/,
+  );
+});
+
+test("a field name without row. is warned about when it comes first", () => {
+  const file = spec(
+    "words.ts",
+    `const Scan = entity("Scan", {
+  fields: { receiver: f.string(), kind: f.string(), tags: f.string().array(), scan_id: f.ref("Scan").nullable() },
+  relations: { scans: { target: "Scan", foreign_key: "scan_id" } },
+  invariants: { named: e.neq("receiver", "row.kind") },
+  visibility: {
+    row: { permit: allow.authenticated(), forbid: forbid.where(e.eq("kind", "row.receiver")) },
+    open: ["receiver", "kind", "tags", "scan_id"],
+  },
+});
+SERVICE(
+  entities: [Scan],
+  views: [
+    view("scan.list", {
+      from: Scan,
+      params: { q: f.string() },
+      where: [
+        e.contains("receiver", "param.q"),
+        e.not(e.exists("row.scans", "s", (s) => e.eq("kind", s.receiver))),
+        // None of these: the word is on the right, in a list, or the name of nothing.
+        e.neq("row.kind", "receiver"),
+        e.in("receiver", "row.tags"),
+        e.neq("something", "row.kind"),
+      ],
+      fields: ["id"],
+      include: { scans: { fields: ["id"], where: e.eq("q", "row.kind") } },
+    }),
+  ],
+  commands: [
+    command("scan.drop", {
+      access: { permit: allow.authenticated(), forbid: forbid.where(e.eq("receiver", "input.name")) },
+      input: { scan_id: f.ref(Scan), name: f.string() },
+      errors: { Same: { status: 409, when: e.eq("name", "target.kind") } },
+      target: { entity: Scan, by: "scan_id" },
+      writes: [write.delete(Scan)],
+    }),
+  ],
+)`,
+  );
+  const result = vard("build", file, "--out", "words.json");
+  assert.equal(result.code, 0, result.err);
+  assert.deepEqual(
+    advised(result.err).map((line) => {
+      const [, where, write] = /^(\S+) compares the word .* write (.*?)\. To compare/.exec(line)!;
+      return `${where}: ${write}`;
+    }),
+    [
+      'Scan.visibility.row: "row.kind"',
+      'Scan.invariants.named: "row.receiver"',
+      'scan.list: "row.receiver"',
+      "scan.list: s.kind without quotes",
+      'scan.list.include.scans: "param.q"',
+      'scan.drop.access: "target.receiver"',
+      'scan.drop.errors.Same: "input.name"',
+    ],
+  );
+});
+
+test("an empty include and a path to sort by are told what to write", () => {
+  const file = spec(
+    "include.ts",
+    `${PATIENT}SERVICE(
+  entities: [Patient],
+  views: [
+    view("patient.list", {
+      from: Patient,
+      fields: ["name"],
+      include: { created_by: { fields: [], include: { manager: { fields: ["name"] } } }, owner: { fields: [] } },
+    }),
+    view("patient.sorted", { from: Patient, fields: ["name"], sort_by: ["owner.name"] }),
+  ],
+  commands: [],
+)`,
+  );
+  const { code, err } = vard("build", file, "--out", "include.json");
+  assert.equal(code, 1);
+  assert.match(
+    err,
+    /created_by\/fields\r?\n {2}.*\r?\n {2}In the spec: .*fields: \["manager_id"\]/,
+  );
+  assert.match(err, /owner\/fields\r?\n {2}.*\r?\n {2}In the spec: .*such as fields: \["id"\]/);
+  assert.match(err, /sort_by\/0\r?\n {2}.*\r?\n {2}In the spec: Make the view from the entity/);
+});

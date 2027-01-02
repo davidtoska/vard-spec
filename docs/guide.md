@@ -88,6 +88,38 @@ view("company.list", {
 - A change replaces the whole list.
 - It cannot be `.nullable()` or `.unique()`, have a `.default()`, or be sorted by, and `f.ref()`, `f.choice()`, `f.json()` and `f.file()` cannot be lists. For a list of those, use an entity of its own, with one row for each value.
 
+### Several values as rows of their own
+
+Use a stored list when the values are short texts or numbers that belong to this row alone. Use an entity between the two when a value is a row or an option, when something must be said about each pair, such as who added it, or when one value must be added without sending the whole list.
+
+```ts
+const tag = choiceSet("tag", { managed_by_roles: ["admin"] });
+const CompanyTag = entity("CompanyTag", {
+  fields: { company_id: f.ref("Company").onDelete("cascade"), tag_id: f.choice(tag) },
+  // The same tag only once on a company.
+  indexes: [{ fields: ["company_id", "tag_id"], unique: true }],
+  visibility: { row: allow.authenticated(), open: ["company_id", "tag_id"] },
+});
+const Company = entity("Company", {
+  fields: { name: f.string().length(1, 120) },
+  relations: { tags: hasMany(CompanyTag, "company_id") },
+  visibility: { row: allow.authenticated(), open: ["name"] },
+});
+
+view("company.list", {
+  from: Company,
+  params: { tag_id: f.choice(tag).optional() },
+  where: e.given(
+    "param.tag_id",
+    e.exists("row.tags", "t", (t) => e.eq(t.tag_id, "param.tag_id")),
+  ),
+  fields: ["id", "name"],
+  include: { tags: { fields: ["tag_id"], include: { tag: { fields: ["label", "color"] } } } },
+});
+```
+
+Open `company_id` and `tag_id`: a row whose reference the caller may not read is not in the list, and not found by the filter. `CompanyTag` has a `visibility` of its own, which [does not follow the company](#a-child-does-not-follow-its-parent).
+
 ### Decimals
 
 `f.decimal(2)` is an exact number with two decimals. Its values are texts, and never numbers: `"12.50"`. There are three places to write one, and they do not have the same rule:
@@ -134,6 +166,32 @@ entity("Ticket", {
 An enum has fixed values, and code can depend on them. A choice set is a list of options that those with a role in `managed_by_roles` change while the service runs. It may also have a `description`, and `clients` as described under [clients](#clients).
 
 **Rows that are sorted by an enum come in the order its values are written.** Declare them in the order you want them: low, normal, high, urgent. `e.lt` and `e.gt` do not work on an enum, since a new value in the middle would change an access rule. Write `e.in` with the values.
+
+| You need | Use |
+|---|---|
+| Values that code depends on, and that only change with a new version | An enum |
+| A list of names that somebody changes while the service runs | A choice set |
+| The same, where each one has a property of its own | An entity |
+
+**An option has no properties of its own.** When a kind of leave must say if it uses the yearly allowance, or a handler or a condition must read something about the chosen one, make it an entity with a view and commands. Others then refer to it with `f.ref(LeaveKind)`, and a form offers its rows from the view:
+
+```ts
+const LeaveKind = entity("LeaveKind", {
+  fields: {
+    name: f.string().length(1, 60).unique(),
+    uses_allowance: f.bool(),
+    active: f.bool().default(true),
+  },
+  visibility: { row: allow.authenticated(), open: ["name", "uses_allowance", "active"] },
+});
+
+view("leaveKind.list", { from: LeaveKind, fields: ["id", "name", "active"], sort_by: ["name"] });
+command("leaveKind.create", {
+  access: allow.role("hr"),
+  input: { name: LeaveKind.fields.name, uses_allowance: LeaveKind.fields.uses_allowance },
+  writes: [write.create(LeaveKind, "name", "uses_allowance")],
+});
+```
 
 List them in `defineService`, under `types` and `choice_sets`. `f.enum()` takes the enum, not a list of values: make it with `enumType` first.
 
@@ -230,6 +288,15 @@ In visibility, the rules look at the row. In a command, they look at its target.
 
 `allow.self()` compares the `id` of the row with the caller's id. On any other entity than `User` it is never true. `allow.owner("depot_id")` is the same mistake when `depot_id` refers to a depot: an id of a depot is never the caller's id. Both let nobody through, so nothing leaks, but the rule does not do what it says. `vard build` warns about both, and about the same with `forbid`, which then stops nobody.
 
+**A field whose rule refuses the caller is left out of the row.** The key is missing, and it is not `null`. `null` means that the caller may read the field, and that it has no value. With `fields: { email: allow.role("manager") }`, a view that lists `email` gives this:
+
+```json
+{ "id": "...", "name": "Kim", "email": "kim@example.com" }
+{ "id": "...", "name": "Kim" }
+```
+
+The first is for a manager, and the second for everyone else. The rule is asked for each row, so the same answer may have some rows with the key and some without. In TypeScript such a field is `email?: string`. A related row the caller may not see is another matter: an [include](#views) of one row is then `null`.
+
 One rule goes where a rule is asked for, not a list. There are two ways to say "one of these":
 
 ```ts
@@ -287,7 +354,7 @@ The message says what to write. If you mean the text itself, write `e.lit("user.
 
 A list holds fixed values, and never variables. So `e.in("actor.id", ["row.owner_id"])` is refused: write `e.eq("actor.id", "row.owner_id")`, and `e.or(...)` for several. Only a text that starts exactly with one of the six words, or with the name of an `e.exists` around it, and a dot, is refused in a list. `e.in("row.kind", ["user.created", "rows.csv"])` is a list of two texts. To have such a text in a list, wrap the whole list: `e.lit(["row.created"])`.
 
-Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value, and nothing warns about it.
+Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value. `vard build` warns when such a word comes first in a comparison with a variable, as in `e.contains("receiver", "param.q")`, and is the name of a field that could be read there. On the right it is where a value goes, as in `e.eq("row.kind", "status")`, and nothing warns.
 
 `e.contains` and `e.startsWith` do not tell capital letters from small ones: `"DUN"` matches `"Dune"`. `%` and `_` stand for themselves. `e.eq` and the other comparisons do tell them apart.
 
@@ -361,9 +428,51 @@ view("project.list", {
 
 In the `where` of an include, `row` is the related row.
 
+`fields` needs at least one name, except with [`totals`](#counting-and-summing). An include that is only there for the one inside it, such as through an entity between two others, names the reference that leads on:
+
+```ts
+view("company.tags", {
+  from: "Company",
+  fields: ["name"],
+  // Not fields: []. The caller must be able to read tag_id to get the tag anyway.
+  include: { tags: { fields: ["tag_id"], include: { tag: { fields: ["label"] } } } },
+});
+```
+
 The `visibility` of the related entity holds in an include too. A related row that the caller may not see comes as `null`, also when the reference is not nullable, and so does one that does not fit the `where` of the include. A list from `hasMany` leaves such rows out, and can be `[]`. A client must therefore always be ready for `null`. `vard build` does not warn about a client that can never get an include.
 
 A view has no access rules, and `where` is not a lock. Put what people must not see in the entity's `visibility`.
+
+### A filter on a field the caller may not read
+
+**In a `where`, a field that the caller may not read is `null`.** A comparison with it is unknown, and the row is left out without an error. Otherwise a caller could find a hidden salary by trying filters. Here, nobody it was made for gets a row:
+
+```ts
+entity("Application", {
+  fields: { user_id: f.ref("User"), text: f.string() },
+  visibility: {
+    row: allow.any(allow.role("recruiter"), allow.owner("user_id")),
+    open: ["text"],
+    // Wrong: the candidate may see the row, and not that it is their own.
+    fields: { user_id: allow.role("recruiter") },
+    // Right: fields: { user_id: allow.any(allow.role("recruiter"), allow.owner("user_id")) },
+  },
+});
+view("application.mine", {
+  from: "Application",
+  where: e.eq("row.user_id", "actor.id"),
+  fields: ["id", "text"],
+});
+```
+
+The same holds in the `where` of an include, for the fields of a related row in an `e.exists`, and for the reference that leads to it.
+
+`vard build` warns when the rules alone show it: a role may see the rows, may never read a field in the `where`, and can therefore never get a row. The warning names the view, the role and the field. There are two ways out:
+
+- **The view is for them:** let them read the field.
+- **The view is not for them:** say who it is for, `where: [e.eq("actor.role", "recruiter"), ...]`. It is then also gone from [their menu](#a-list-for-some-roles).
+
+It does not warn when a rule depends on the row, or when the filter is inside `e.given`, since the view can then give rows.
 
 ### Counting and summing
 
@@ -681,6 +790,75 @@ e.exists("row.department", "d", () =>
 );
 ```
 
+### A rule that reads the caller's own row
+
+`actor` has `id`, `role` and `kind`, and no other field of the user. A rule such as "an approver may approve an order up to their own limit" finds the caller's row with `e.exists`, through something that the target and `User` both have, and picks it out with `actor.id`:
+
+```ts
+entity("Company", {
+  fields: { name: f.string() },
+  relations: { users: hasMany("User", "company_id") },
+  visibility: { row: allow.authenticated(), open: ["name"] },
+});
+entity("User", {
+  fields: { company_id: f.ref("Company"), approval_limit: f.decimal(2).default("0.00") },
+  visibility: { row: allow.self() },
+});
+entity("Order", {
+  fields: { company_id: f.ref("Company"), total: f.decimal(2), approved: f.bool().default(false) },
+  visibility: { row: allow.authenticated(), open: ["total", "approved"] },
+});
+
+const withinOwnLimit = e.exists("target.company.users", "me", (me) =>
+  e.and(e.eq(me.id, "actor.id"), e.gte(me.approval_limit, "target.total")),
+);
+command("order.approve", {
+  access: allow.role("approver"),
+  input: { order_id: f.ref("Order") },
+  target: { entity: "Order", by: "order_id" },
+  errors: { AboveLimit: { status: 409, when: e.not(withinOwnLimit) } },
+  writes: [write.update("Order", "approved")],
+});
+```
+
+As an error, the user is told why. As `access: { permit: allow.all(allow.role("approver"), allow.where(withinOwnLimit)) }` they only get `403 Forbidden`. In both, `vard diff` reports a change that may let more through as `review`, and the caller need not be allowed to read the limit.
+
+Without the first line of the `e.and`, one colleague with a high limit would be enough for everyone. When the target refers to the user itself, as in `target.approver`, the path is that reference. When the two have nothing in common, the rule cannot be written in the spec: check it in the handler, with an error without `when`. Nobody who reads the document or `vard diff` then sees it.
+
+### Two bookings may not overlap
+
+An entity has no rule about other rows than a unique index, so each command that stores a booking says it. Make the room the target, since an `e.exists` starts there:
+
+```ts
+entity("Room", {
+  fields: { name: f.string(), booked_at: f.timestamp().nullable() },
+  relations: { bookings: hasMany("Booking", "room_id") },
+  visibility: { row: allow.authenticated(), open: ["name"] },
+});
+entity("Booking", {
+  fields: { room_id: f.ref("Room"), starts_at: f.timestamp(), ends_at: f.timestamp() },
+  invariants: { ends_after_start: e.gt("row.ends_at", "row.starts_at") },
+  visibility: { row: allow.owner(), open: ["room_id", "starts_at", "ends_at"] },
+});
+command("booking.create", {
+  access: allow.authenticated(),
+  input: { room_id: f.ref("Room"), starts_at: f.timestamp(), ends_at: f.timestamp() },
+  target: { entity: "Room", by: "room_id" },
+  errors: {
+    RoomTaken: {
+      status: 409,
+      when: e.exists("target.bookings", "b", (b) =>
+        e.and(e.lt(b.starts_at, "input.ends_at"), e.gt(b.ends_at, "input.starts_at")),
+      ),
+    },
+  },
+  // The handler also sets booked_at, so that two bookings at once cannot both hold.
+  writes: [write.create("Booking", "room_id", "starts_at", "ends_at"), write.update("Room", "booked_at")],
+});
+```
+
+[Rules about status and time](https://github.com/davidtoska/vard-format/blob/main/docs/patterns.md) in vard-format has the whole of it, with a command that moves a booking and what happens with two requests at once. It also shows which status may follow which.
+
 ### `.optional()` and `.nullable()` give a copy
 
 Every method of a field gives a new field. The field of the entity is as it was, so an input can be looser than what is stored:
@@ -786,9 +964,34 @@ A view cannot name the order of its rows. When the caller does not ask for one, 
 
 A client that wants the newest rows first must ask for it, and `created_at` must then be in the view's `sort_by` and be readable.
 
+### Sorting by a field of a related row
+
+`sort_by` takes the fields of the entity the view is from, and its totals. `"student.name"` is refused. To get the students of a class by name, make the view from the entity that has the name, and choose its rows through the one between them:
+
+```ts
+entity("User", {
+  fields: { name: f.string() },
+  relations: { enrollments: hasMany("Enrollment", "student_id") },
+  visibility: { row: allow.authenticated(), open: ["name"] },
+});
+view("class.students", {
+  // Not from: "Enrollment", which has no name to sort by.
+  from: "User",
+  params: { class_id: f.ref("Class") },
+  where: e.exists("row.enrollments", "en", (en) => e.eq(en.class_id, "param.class_id")),
+  fields: ["id", "name"],
+  include: { enrollments: { fields: ["id"], where: e.eq("row.class_id", "param.class_id") } },
+  sort_by: ["name"],
+});
+```
+
+The include gives the `id` of the enrollment, for a command that removes the student from the class. It comes as a list, since the service does not know that there is only one. A command for a button in the row can instead take the student and the class as inputs, and find the enrollment in the handler.
+
 ### 403 or an empty list
 
 A caller that the `visibility.row` of the entity can never let through gets `403 Forbidden` from the view. A role that no `permit` names is one example. A caller that the rule could let through, but that has no rows right now, gets an empty list.
+
+A list is also empty when the `where` reads [a field the caller may not read](#a-filter-on-a-field-the-caller-may-not-read). The row rule is then right, and the rule of the field is what to look at.
 
 So an empty list does not tell you that the rule is right. Test a view with a caller who should be turned away, too.
 
@@ -801,7 +1004,9 @@ These are warnings that only `vard build` gives, and they do not change the exit
 - something that is [defined and not listed](#lists-from-several-files),
 - a `time_zone` that Node.js does not know,
 - an input with a default, in a command that [updates the field of the same name](#a-default-follows-the-field-into-an-input) on its target,
-- `allow.self()` on another entity than `User`, and `allow.owner(field)` on a field that does not refer to `User`.
+- `allow.self()` on another entity than `User`, and `allow.owner(field)` on a field that does not refer to `User`,
+- a `where` that [never gives a row to a role](#a-filter-on-a-field-the-caller-may-not-read), because of a field it may not read,
+- a [field name without `row.`](#conditions) first in a comparison.
 
 When the same message holds for several places, `vard build` prints it once, with the other places under it. One wrong letter in a rule that twenty commands share is one message with twenty places.
 

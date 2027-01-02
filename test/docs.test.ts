@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { validate } from "vard-format";
+import { advice } from "../src/advice.ts";
 import { CHANGE_CODES } from "../src/diff.ts";
 import { allow, compile, diff } from "../src/index.ts";
 import { toPolicy } from "../src/policy.ts";
@@ -60,6 +61,65 @@ test("the code in the documentation works", async () => {
   const codes = diff(compile(before), after).map((c) => `  ${c.code} ${c.path}\n`);
   assert.ok(read("docs/getting-started.md").includes(`this (2)\n${codes.join("")}\`\`\``));
   await load("guide.ts");
+});
+
+/** The recipes that are whole enough to be a service, and what each needs beside it. */
+const RECIPES: Record<string, string> = {
+  "## Enums and choice sets": "",
+  "### Several values as rows of their own": "",
+  "### Sorting by a field of a related row": `
+    entity("Class", { fields: { name: f.string() }, visibility: { row: allow.authenticated() } });
+    entity("Enrollment", {
+      fields: { class_id: f.ref("Class"), student_id: f.ref("User") },
+      visibility: { row: allow.authenticated(), open: ["class_id", "student_id"] },
+    });`,
+  "### A rule that reads the caller's own row": "",
+  "### Two bookings may not overlap": "",
+  "### A filter on a field the caller may not read": "",
+};
+
+test("the recipes in the guide are valid, and only the wrong one is warned about", async () => {
+  const guide = read("docs/guide.md");
+  for (const [index, [heading, extra]] of Object.entries(RECIPES).entries()) {
+    const start = guide.indexOf(`\n${heading}\n`);
+    assert.ok(start >= 0, heading);
+    const rest = guide.slice(start + heading.length + 2);
+    const end = rest.search(/\n#{2,3} /);
+    const blocks = [...rest.slice(0, end).matchAll(/```ts\n([\s\S]*?)```/g)];
+    assert.ok(blocks.length > 0, heading);
+    const file = join(dir, `recipe-${index}.ts`);
+    writeFileSync(
+      file,
+      `import * as v from "vard-spec";
+const { allow, e, f, forbid, hasMany, write } = v;
+const made: any[] = [];
+const keep = (make: any): any => (...args: any[]) => {
+  const item = make(...args);
+  made.push(item);
+  return item;
+};
+const [entity, view, command, enumType, choiceSet] = [v.entity, v.view, v.command, v.enumType, v.choiceSet].map(keep);
+${blocks.map((block) => `{\n${block[1]}}`).join("\n")}
+{${extra}}
+const of = (kind: string) => made.filter((item) => item.__kind === kind);
+export default v.defineService({
+  service: { id: "recipe", name: "Recipe", version: "1.0.0" },
+  clients: { web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true } },
+  roles: ["admin", "approver", "candidate", "hr", "recruiter"],
+  types: of("enum"),
+  choice_sets: of("choice_set"),
+  entities: of("entity"),
+  views: of("view"),
+  commands: of("command"),
+});
+`,
+    );
+    const doc = compile((await import(pathToFileURL(file).href)).default);
+    assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] }, heading);
+    const wrong = heading.startsWith("### A filter");
+    assert.equal(advice(doc).length, wrong ? 1 : 0, advice(doc).join("\n"));
+    if (wrong) assert.match(advice(doc)[0]!, /^application\.mine never gives .*"candidate"/);
+  }
 });
 
 test("the version is the same as the format's", () => {

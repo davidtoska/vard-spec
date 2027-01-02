@@ -2,7 +2,7 @@
 
 vard-spec and [vard-format](https://github.com/davidtoska/vard-format) always have the same version.
 
-## Unreleased
+## 0.4.0 (2027-01-02)
 
 The language, `vard diff` and the documentation for everything that is new in vard-format: a condition on an error, totals, today, stored lists, options that a choice set starts with, and what an id belongs to. It also has what ten apps that were built by AI agents met on the way, from the open issues. The [changelog of vard-format](https://github.com/davidtoska/vard-format/blob/main/CHANGELOG.md) says what each part means.
 

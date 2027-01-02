@@ -219,10 +219,10 @@ A text that is written as a path, and is not a variable, stops the build, since 
 |---|---|
 | `"row.project.status"`, `"target.company.name"` | One of the six words first, and more than one dot |
 | `"params.search"`, `"rows.number"`, `"Row.number"` | Nearly one of the six words: an `s` too many, or a capital letter |
-| `"user.name"` | The caller is `actor` |
+| `"user.name"`, `"User.name"` | The caller is `actor` |
 | `"p.status"` as text inside `e.exists(..., "p", ...)` | The related row is the argument of the function: `p.status` without quotes |
 
-The message says what to write. If you mean the text itself, write `e.lit("user.name")`. Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value, and nothing warns about it.
+The message says what to write. If you mean the text itself, write `e.lit("user.name")`. The same holds for a text in a list: `e.in("row.kind", ["user.created"])` is refused, and `e.lit(["user.created"])` is the list itself. Other texts with a dot are values as before: `"a.b"`, `"1.2.3"`, `"www.example.com"`. A field name without `row.` in front, such as `"status"`, is also a value, and nothing warns about it.
 
 `e.contains` and `e.startsWith` do not tell capital letters from small ones: `"DUN"` matches `"Dune"`. `%` and `_` stand for themselves. `e.eq` and the other comparisons do tell them apart.
 

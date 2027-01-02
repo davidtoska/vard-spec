@@ -31,8 +31,8 @@ const aliases: string[] = [];
 /** The root that was most likely meant by a word that is nearly one: "params", "Row", "user". */
 function nearRoot(word: string): string | undefined {
   if (ROOTS.includes(word)) return undefined;
-  if (word === "user") return "actor";
   const lower = word.toLowerCase();
+  if (lower === "user") return "actor";
   return ROOTS.find((root) => lower === root || lower === `${root}s`);
 }
 
@@ -66,10 +66,15 @@ function notAVariable(text: string): string | undefined {
   const near = nearRoot(root);
   if (!near) return undefined;
   const fix =
-    root === "user"
+    root.toLowerCase() === "user"
       ? 'The caller is "actor": actor.id, actor.role and actor.kind.'
       : `Did you mean "${[near, ...parts.slice(1)].join(".")}"?`;
   return `"${text}" is not a variable: it starts with "${root}", and a variable starts with ${ROOTS.slice(0, -1).join(", ")} or ${ROOTS.at(-1)}. ${fix} ${taken} ${meant}`;
+}
+
+function refuse(value: unknown, more = ""): void {
+  const mistake = typeof value === "string" ? notAVariable(value) : undefined;
+  if (mistake) throw new Error(mistake + more);
 }
 
 function operand(value: OperandInput): Operand {
@@ -81,11 +86,15 @@ function operand(value: OperandInput): Operand {
   if (value === null) {
     throw new Error(`A condition cannot compare with ${value}. Use e.isNull(...).`);
   }
-  if (typeof value === "object" && !Array.isArray(value)) return value;
+  if (Array.isArray(value)) {
+    // A list is always values, also "row.status". What is refused alone is refused in a list.
+    for (const item of value) refuse(item, " In a list, wrap the whole list: e.lit([...]).");
+    return { lit: value };
+  }
+  if (typeof value === "object") return value;
   if (typeof value !== "string") return { lit: value };
   if (VARIABLE.test(value)) return { var: value };
-  const mistake = notAVariable(value);
-  if (mistake) throw new Error(mistake);
+  refuse(value);
   return { lit: value };
 }
 

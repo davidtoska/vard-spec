@@ -86,20 +86,24 @@ const HINTS: Record<string, (doc: unknown, path: string) => string | undefined> 
   EXISTS_ALWAYS_TRUE: () =>
     'Write the rule of the parent again inside e.exists(...), seen from this row. A function that takes the path keeps it in one place: see "A child does not follow its parent" in docs/guide.md.',
 };
+/** What to write in the language for a diagnostic, when there is something to say. */
+const hintOf = (d: Diagnostic, doc: unknown): string | undefined =>
+  Object.hasOwn(HINTS, d.code) ? HINTS[d.code]!(doc, d.path) : undefined;
 /** A diagnostic as it is printed by build and check, with what to write in the language. */
 function explain(d: Diagnostic, doc: unknown): string {
-  const hint = Object.hasOwn(HINTS, d.code) ? HINTS[d.code]!(doc, d.path) : undefined;
+  const hint = hintOf(d, doc);
   return hint ? `${print(d)}\n  In the spec: ${hint}` : print(d);
 }
 
 /**
  * What build and check print. The same message at several places is printed once, with the
  * other places under it: one wrong letter in a rule that is shared gives one message, not twenty.
+ * A place with another hint is not the same message.
  */
 function report(found: Diagnostic[], doc: unknown): string[] {
   const groups = new Map<string, Diagnostic[]>();
   for (const d of found) {
-    const key = `${d.severity} ${d.code} ${d.message}`;
+    const key = `${d.severity} ${d.code} ${d.message}\n${hintOf(d, doc) ?? ""}`;
     groups.set(key, [...(groups.get(key) ?? []), d]);
   }
   return [...groups.values()].map(([first, ...rest]) => {

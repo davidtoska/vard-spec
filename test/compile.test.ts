@@ -345,11 +345,33 @@ test("a text with a dot that is not written as a variable is a value, as before"
       where: { op: "eq", left: { var: "d.code" }, right: { lit: "d.code" } },
     },
   );
-  assert.deepEqual(e.in("row.text", ["row.a.b", "params.q"]), {
+  assert.deepEqual(e.in("row.text", e.lit(["row.a.b", "params.q"])), {
     op: "in",
     left: { var: "row.text" },
     right: { lit: ["row.a.b", "params.q"] },
   });
+});
+
+test("a text in a list, and the root in any case, follow the same rule", () => {
+  // A list is values: what is a variable alone is a value here, as before.
+  assert.deepEqual(e.in("row.text", ["row.status", "a.b", 1]), {
+    op: "in",
+    left: { var: "row.text" },
+    right: { lit: ["row.status", "a.b", 1] },
+  });
+  assert.throws(
+    () => e.in("row.kind", ["open", "user.created"]),
+    /^Error: "user\.created" is not a variable.*The caller is "actor".*write e\.lit\("user\.created"\)\. In a list, wrap the whole list: e\.lit\(\[\.\.\.\]\)\.$/,
+  );
+  assert.throws(() => e.in("row.kind", ["row.a.b"]), /"row\.a\.b" is not a variable/);
+  assert.throws(() => e.in("row.kind", ["params.q"]), /Did you mean "param\.q"\?/);
+  for (const text of ["USER.name", "User.name"]) {
+    assert.throws(
+      () => e.eq("row.kind", text),
+      /is not a variable: it starts with "U(SER|ser)".*The caller is "actor": actor\.id/,
+    );
+  }
+  assert.throws(() => e.eq("actors.id", 1), /Did you mean "actor\.id"\?/);
 });
 
 test("a value of the wrong shape is named in the words of the language", () => {
@@ -431,16 +453,39 @@ test("an unknown key that holds a rule or a definition is named, not its inside"
   );
 });
 
-test("a kind of client that does not exist is named by the validator", () => {
-  const clients = {
-    web: { label: "Web", auth: "session", actor_kind: "human", default_exposed: true },
-  } as any;
+test("a client whose kind is missing or does not exist is never exposed by default", () => {
+  const web = { label: "Web", auth: "session", default_exposed: true };
+  assert.throws(
+    () => compile(service({ clients: { web: { ...web, actor_kind: "human" } } as any })),
+    /^Error: Client "web" cannot have default_exposed: its actor_kind is "human", and only "user" can have it\. The kinds are: user, service, agent, anonymous\.$/,
+  );
+  assert.throws(
+    () => compile(service({ clients: { web } as any })),
+    /^Error: Client "web" cannot have default_exposed: its actor_kind is missing, and only "user"/,
+  );
+  for (const actor_kind of ["service", "agent", "anonymous"]) {
+    assert.throws(
+      () => compile(service({ clients: { web: { ...web, actor_kind } } as any })),
+      /^Error: Client "web" is not used by people and cannot have default_exposed\. List it on each view and command it may use\.$/,
+    );
+  }
+  // Without default_exposed, the validator names the kinds.
+  const clients = { web: { label: "Web", auth: "session", actor_kind: "human" } } as any;
   const { errors } = validate(compile(service({ clients })));
   assert.deepEqual(
     errors.map((x) => `${x.code} ${x.path}`),
     ["SCHEMA /clients/web/actor_kind"],
   );
   assert.match(errors[0]!.message, /user, service, agent, anonymous/);
+});
+
+test("a tool may keep an object with __kind and def of its own under extensions", () => {
+  const extensions = {
+    my_tool: { __kind: "widget", def: { a: 1 }, list: [{ __kind: "x", def: {} }] },
+  };
+  const doc = compile(service({ extensions }));
+  assert.deepEqual(doc.extensions, extensions);
+  assert.deepEqual(validate(doc), { valid: true, errors: [], warnings: [] });
 });
 
 test("the types catch wrong field names", () => {

@@ -28,7 +28,8 @@ export function remember<T extends object>(holder: T, ref: unknown): T {
 export const originOf = (holder: unknown): Origin | undefined =>
   typeof holder === "object" && holder !== null ? origins.get(holder) : undefined;
 
-const defined: WeakRef<Origin>[] = [];
+/** Held for as long as the program runs: a warning must not depend on what memory was freed. */
+const defined = new Set<Origin>();
 
 /**
  * Remembers everything that entity(), view(), command() and the others have made. Nothing uses a
@@ -36,18 +37,14 @@ const defined: WeakRef<Origin>[] = [];
  * vard build compares this with what is listed.
  */
 export function noteDefined<T extends Origin>(definition: T): T {
-  // A program that makes very many definitions must not keep a place for those that are gone.
-  if (defined.length >= 4096 && (defined.length & (defined.length - 1)) === 0) {
-    const alive = defined.filter((ref) => ref.deref() !== undefined);
-    if (alive.length < defined.length) defined.splice(0, defined.length, ...alive);
-  }
-  defined.push(new WeakRef(definition));
+  defined.add(definition);
   return definition;
 }
+/** True for what entity(), view(), command() and the others have made, and for nothing else. */
+export const isDefined = (value: unknown): boolean => defined.has(value as Origin);
 /** For what the language makes itself, such as the User that a service gets when it has none. */
 export function forgetDefined(definition: Origin): void {
-  const at = defined.findIndex((ref) => ref.deref() === definition);
-  if (at >= 0) defined.splice(at, 1);
+  defined.delete(definition);
 }
 
 /** Where each kind of definition is listed in defineService. */
@@ -82,9 +79,8 @@ export function notListed(service: unknown): string[] {
       (Array.isArray(items) ? items : []).map((item: Origin | undefined) => item?.name),
     );
     const names = new Set<string>();
-    for (const ref of defined) {
-      const found = ref.deref();
-      if (found?.__kind === kind && !listed.has(found.name)) names.add(found.name);
+    for (const found of defined) {
+      if (found.__kind === kind && !listed.has(found.name)) names.add(found.name);
     }
     if (names.size === 0) continue;
     const made = `${MADE_BY[kind as keyof typeof MADE_BY]}(...)`;

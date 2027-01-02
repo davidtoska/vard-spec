@@ -347,6 +347,62 @@ export default defineService({
   );
 });
 
+test("a place with another hint is not put under the same message", () => {
+  const body = (
+    commands: string,
+  ) => `${PATIENT}const plain = command("a.one", { access: allow.authenticated(), clients: ["web", "kiosk"] });
+const stopped = command("a.two", {
+  access: { permit: allow.public(), forbid: forbid.role("member") },
+  clients: ["web", "kiosk"],
+});
+export default defineService({
+  service: { id: "clinic", name: "Clinic", version: "1.0.0" },
+  clients: {
+    web: { label: "Web", auth: "session", actor_kind: "user", default_exposed: true },
+    kiosk: { label: "Kiosk", auth: "none", actor_kind: "anonymous" },
+  },
+  roles: ["member"],
+  entities: [Patient],
+  views: [],
+  commands: [${commands}],
+});
+`;
+  const denied =
+    /^warning CLIENT_ALWAYS_DENIED (\S+)\n {2}.*(\n {2}In the spec: If a forbid rule is what stops them.*)?(\n {2}The same message for .*)?$/gm;
+  for (const commands of ["plain, stopped", "stopped, plain"]) {
+    const result = vard("build", spec("hinted.ts", body(commands)), "--out", "hinted.json");
+    const found = [...result.err.replaceAll("\r\n", "\n").matchAll(denied)];
+    assert.deepEqual(
+      found.map((m) => [m[1], m[2] !== undefined, m[3] !== undefined]).sort(),
+      [
+        ["/commands/a.one/clients/1", false, false],
+        ["/commands/a.two/clients/1", true, false],
+      ],
+      result.err,
+    );
+  }
+});
+
+test("what is defined and dropped is named, also when memory has been freed", () => {
+  const file = spec(
+    "dropped.ts",
+    `${PATIENT}(() => {
+  command("patient.lost", { access: allow.authenticated() });
+})();
+await new Promise((done) => setTimeout(done, 0));
+(globalThis as any).gc();
+await new Promise((done) => setTimeout(done, 0));
+SERVICE(entities: [Patient], views: [], commands: [])`,
+  );
+  const run = spawnSync(
+    process.execPath,
+    ["--expose-gc", join(root, "src/cli.ts"), "build", file, "--out", "dropped.json"],
+    { cwd: dir, encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /^warning: "patient\.lost" is made with command\(\.\.\.\)/);
+});
+
 test("target in visibility is told to be row", () => {
   const file = spec(
     "target.ts",

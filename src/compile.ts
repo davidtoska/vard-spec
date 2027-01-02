@@ -11,7 +11,7 @@ import {
 import { type Condition, e } from "./conditions.ts";
 import { type Field, f } from "./fields.ts";
 import { allow, toPolicy } from "./policy.ts";
-import { forgetDefined, LISTS, originOf, refName } from "./refs.ts";
+import { forgetDefined, isDefined, LISTS, originOf, refName } from "./refs.ts";
 
 /** Used when the service has no User of its own. */
 const DEFAULT_USER = entity("User", {
@@ -350,11 +350,13 @@ export function compile(service: ServiceInput): VardDocument {
 
   const exposed: string[] = [];
   const clientDefs = mapValues(clients, ({ default_exposed, ...client }, name) => {
-    // A kind that does not exist is named by the validator, with the kinds that do.
-    const kinds = ["service", "agent", "anonymous"];
-    if (default_exposed && kinds.includes(client.actor_kind)) {
+    // Only "user" gets through. A kind that is missing or does not exist is not known to be people.
+    if (default_exposed && client.actor_kind !== "user") {
+      const known = ["service", "agent", "anonymous"].includes(client.actor_kind);
       throw new Error(
-        `Client "${name}" is not used by people and cannot have default_exposed. List it on each view and command it may use.`,
+        known
+          ? `Client "${name}" is not used by people and cannot have default_exposed. List it on each view and command it may use.`
+          : `Client "${name}" cannot have default_exposed: its actor_kind is ${client.actor_kind === undefined ? "missing" : JSON.stringify(client.actor_kind)}, and only "user" can have it. The kinds are: user, service, agent, anonymous.`,
       );
     }
     if (default_exposed) exposed.push(name);
@@ -453,11 +455,12 @@ function toJson(value: unknown, path = ""): unknown {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
   if (Array.isArray(value)) return value.map((v, i) => toJson(v, `${path}/${i}`));
-  const made = value as { __rule?: unknown; condition?: unknown; __kind?: unknown; def?: unknown };
+  // A definition is known by being one, not by its keys: a tool may keep { __kind, def } of its
+  // own under extensions.
+  const made = value as { __rule?: unknown; condition?: unknown };
   const ofLanguage =
     typeof value === "object" &&
-    ((typeof made.__rule === "string" && typeof made.condition === "function") ||
-      (typeof made.__kind === "string" && typeof made.def === "object"));
+    ((typeof made.__rule === "string" && typeof made.condition === "function") || isDefined(value));
   if (
     !ofLanguage &&
     typeof value === "object" &&

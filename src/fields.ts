@@ -105,7 +105,7 @@ export const f = {
   date: () => other("date"),
   timestamp: () => other("timestamp"),
   json: () => other("json"),
-  file: (file: { accept: string[]; max_bytes: number }) =>
+  file: (file: { accept: readonly string[]; max_bytes: number }) =>
     new Field<"other">({ type: "file", file }),
   enum: (type: Named<"enum"> | string) => {
     if (Array.isArray(type)) {

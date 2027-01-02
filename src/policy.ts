@@ -17,7 +17,7 @@ export interface Rule<Effect extends "allow" | "forbid" = "allow" | "forbid"> {
 export type AllowRule = Rule<"allow">;
 export type ForbidRule = Rule<"forbid">;
 export type PolicyInput =
-  Rule | { permit?: AllowRule | AllowRule[]; forbid?: ForbidRule | ForbidRule[] };
+  Rule | { permit?: AllowRule | readonly AllowRule[]; forbid?: ForbidRule | readonly ForbidRule[] };
 
 type ActorKind = "user" | "service" | "agent" | "anonymous";
 
@@ -82,7 +82,8 @@ export const allow = {
 };
 export const forbid = shared("forbid");
 
-const flat = (rules: Rule[]): Rule[] => rules.flatMap((r) => (r.parts ? flat(r.parts) : [r]));
+const flat = (rules: readonly Rule[]): Rule[] =>
+  rules.flatMap((r) => (r.parts ? flat(r.parts) : [r]));
 
 export function toPolicy(input: PolicyInput, subject: "row" | "target", where: string): Policy {
   if (typeof input !== "object" || input === null) throw new Error(`${where} needs a rule.`);
@@ -107,7 +108,7 @@ export function toPolicy(input: PolicyInput, subject: "row" | "target", where: s
     }
   }
   const conditions = (effect: "permit" | "forbid") => {
-    const rules = [(lists[effect] ?? []) as Rule | Rule[]].flat();
+    const rules = [(lists[effect] ?? []) as Rule | readonly Rule[]].flat();
     for (const r of rules) {
       checkRule(r, `${where}.${effect}`);
       if (effect === "permit" && r.__rule === "forbid") {

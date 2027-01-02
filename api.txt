@@ -20,14 +20,14 @@ export interface EntityInput<F extends Fields = Fields> {
     track_creator?: boolean;
     fields: F;
     relations?: Record<string, HasMany>;
-    indexes?: {
-        fields: FieldName<F>[];
+    indexes?: readonly {
+        fields: readonly FieldName<F>[];
         unique?: boolean;
     }[];
     invariants?: Record<string, Condition>;
     visibility: {
         row: PolicyInput;
-        open?: Exclude<FieldName<F>, "id">[];
+        open?: readonly Exclude<FieldName<F>, "id">[];
         fields?: {
             [K in Exclude<FieldName<F>, "id">]?: PolicyInput;
         };
@@ -44,21 +44,21 @@ export interface HasMany {
 export declare function entity<F extends Fields>(name: string, def: EntityInput<F>): EntityRef<F>;
 export declare const hasMany: (target: EntityRef | string, foreign_key: string) => HasMany;
 export type EnumRef = Definition<"enum", {
-    values: string[];
+    values: readonly string[];
     description?: string;
 }>;
-export declare function enumType(name: string, values: string[], options?: {
+export declare function enumType(name: string, values: readonly string[], options?: {
     description?: string;
 }): EnumRef;
 export interface ChoiceSetInput {
     description?: string;
-    options?: {
+    options?: readonly {
         key: string;
         label: string;
         color?: string;
     }[];
-    clients?: string[];
-    managed_by_roles: string[];
+    clients?: readonly string[];
+    managed_by_roles: readonly string[];
 }
 export type ChoiceSetRef = Definition<"choice_set", ChoiceSetInput>;
 export declare const choiceSet: (name: string, def: ChoiceSetInput) => ChoiceSetRef;
@@ -69,16 +69,16 @@ export type Total<F extends Fields> = {
     field: NumberName<F>;
 };
 export interface IncludeInput {
-    fields: string[];
+    fields: readonly string[];
     totals?: Record<string, {
         op: "count";
     } | {
         op: "sum";
         field: string;
     }>;
-    where?: Condition | Condition[];
+    where?: Condition | readonly Condition[];
     include?: Record<string, IncludeInput>;
-    sort_by?: {
+    sort_by?: readonly {
         field: string;
         dir: "asc" | "desc";
     }[];
@@ -87,15 +87,15 @@ export interface IncludeInput {
 export interface ViewInput<F extends Fields = Fields, T extends string = never> {
     description?: string;
     from: EntityRef<F> | string;
-    clients?: string[];
+    clients?: readonly string[];
     params?: Fields;
-    where?: Condition | Condition[];
-    fields: FieldName<F>[];
+    where?: Condition | readonly Condition[];
+    fields: readonly FieldName<F>[];
     totals?: {
         [K in T]: Total<F>;
     };
     include?: Record<string, IncludeInput>;
-    sort_by?: (FieldName<F> | NoInfer<T>)[];
+    sort_by?: readonly (FieldName<F> | NoInfer<T>)[];
     count?: boolean;
     default_limit?: number;
     max_limit?: number;
@@ -104,8 +104,8 @@ export type ViewRef = Definition<"view", ViewInput<any, any>>;
 export declare const view: <F extends Fields = Fields, T extends string = never>(name: string, def: ViewInput<F, T>) => ViewRef;
 export interface Write {
     readonly entity: string;
-    readonly create?: string[];
-    readonly update?: string[];
+    readonly create?: readonly string[];
+    readonly update?: readonly string[];
     readonly delete?: true;
 }
 type Writable<F> = Exclude<keyof F & string, SystemField>;
@@ -117,7 +117,7 @@ export declare const write: {
 export interface CommandInput {
     description?: string;
     access: PolicyInput;
-    clients?: string[];
+    clients?: readonly string[];
     idempotency?: "none" | "optional" | "required";
     input?: Fields;
     output?: Fields;
@@ -132,10 +132,10 @@ export interface CommandInput {
         check_version?: boolean;
         allow_hidden?: boolean;
     };
-    reads?: (EntityRef | string)[];
-    writes?: Write[];
-    emits?: (EventRef | string)[];
-    uses_ports?: (PortRef | string)[];
+    reads?: readonly (EntityRef | string)[];
+    writes?: readonly Write[];
+    emits?: readonly (EventRef | string)[];
+    uses_ports?: readonly (PortRef | string)[];
 }
 export type CommandRef = Definition<"command", CommandInput>;
 export declare const command: (name: string, def: CommandInput) => CommandRef;
@@ -169,14 +169,14 @@ export interface ServiceInput {
         time_zone?: string;
     };
     clients: Record<string, ClientInput>;
-    roles: string[];
-    types?: EnumRef[];
-    choice_sets?: ChoiceSetRef[];
-    entities: EntityRef[];
-    views: ViewRef[];
-    commands: CommandRef[];
-    events?: EventRef[];
-    ports?: PortRef[];
+    roles: readonly string[];
+    types?: readonly EnumRef[];
+    choice_sets?: readonly ChoiceSetRef[];
+    entities: readonly EntityRef[];
+    views: readonly ViewRef[];
+    commands: readonly CommandRef[];
+    events?: readonly EventRef[];
+    ports?: readonly PortRef[];
     extensions?: Record<string, unknown>;
 }
 export declare const defineService: (def: ServiceInput) => ServiceInput;
@@ -193,13 +193,13 @@ export type Operand = {
     var: string;
     days?: number;
 } | {
-    lit: Literal | Literal[];
+    lit: Literal | readonly Literal[];
 };
 export type Condition = {
     lit: boolean;
 } | {
     op: "and" | "or";
-    args: Condition[];
+    args: readonly Condition[];
 } | {
     op: "not";
     arg: Condition;
@@ -219,11 +219,11 @@ export type Condition = {
 };
 export type CompareOp = "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "in" | "contains" | "starts_with";
 export type RelatedRow = Record<string, any>;
-export type OperandInput = Operand | Literal | Literal[];
+export type OperandInput = Operand | Literal | readonly Literal[];
 declare const isNull: (value: OperandInput) => Condition;
 declare const not: (arg: Condition) => Condition;
 export declare const e: {
-    lit: (lit: Literal | Literal[]) => Operand;
+    lit: (lit: Literal | readonly Literal[]) => Operand;
     var: (path: string) => Operand;
     today: (days?: number) => Operand;
     always: () => Condition;
@@ -294,7 +294,7 @@ export declare const f: {
     timestamp: () => Field<"other">;
     json: () => Field<"other">;
     file: (file: {
-        accept: string[];
+        accept: readonly string[];
         max_bytes: number;
     }) => Field<"other">;
     enum: (type: Named<"enum"> | string) => Field<"other">;
@@ -326,8 +326,8 @@ export interface Rule<Effect extends "allow" | "forbid" = "allow" | "forbid"> {
 export type AllowRule = Rule<"allow">;
 export type ForbidRule = Rule<"forbid">;
 export type PolicyInput = Rule | {
-    permit?: AllowRule | AllowRule[];
-    forbid?: ForbidRule | ForbidRule[];
+    permit?: AllowRule | readonly AllowRule[];
+    forbid?: ForbidRule | readonly ForbidRule[];
 };
 type ActorKind = "user" | "service" | "agent" | "anonymous";
 export declare const allow: {

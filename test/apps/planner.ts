@@ -407,6 +407,14 @@ const commands = [
       items: f.int().min(1).array().optional(),
     },
   }),
+  command("probe.outside", {
+    description: "Stands for a command that calls an outside service which is down for a while.",
+    access: allow.owner("owner_id"),
+    input: { task_id: f.ref(Task) },
+    errors: { OutsideBroken: 502, OutsideDown: 503, OutsideSlow: 504 },
+    target: { entity: Task, by: "task_id" },
+    writes: [write.update(Task, "title")],
+  }),
   command("probe.adminsOnly", {
     description: "The condition of the error can only be false for an admin.",
     access: signedIn,

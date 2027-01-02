@@ -451,7 +451,7 @@ command("task.setStatus", {
 | `clients` | Who may use it, see [clients](#clients) |
 | `idempotency` | `"none"`, `"optional"` or `"required"`. `"optional"` when left out |
 | `input`, `output` | Fields |
-| `errors` | The command's own error codes, each with a status from 400 to 499, and maybe a condition. See [errors](#errors-of-a-command) |
+| `errors` | The command's own error codes, each with a [status](#errors-of-a-command), and maybe a condition. See [errors](#errors-of-a-command) |
 | `target` | The row the command is about |
 | `reads` | Entities the handler may read, besides those it writes and the target |
 | `writes` | Everything the handler may change |
@@ -523,6 +523,30 @@ When several errors stop the command, the code that comes first in the alphabet 
 An invariant that a user can break should have a `when` too. The answer for an invariant does not say which one it was, and an error has a code that the interface can put into words.
 
 A caller can try many inputs. An `access` or a `when` that compares an input with a field the caller may not read lets them find that field. Do such a comparison in the handler.
+
+#### When an outside service fails
+
+The status of an error is from 400 to 499. It can also be one of these three, for a service outside this one that the handler calls:
+
+| Status | The outside service |
+|---|---|
+| 502 | gave an answer that cannot be used |
+| 503 | is down, or takes no more requests now |
+| 504 | did not answer in time |
+
+```ts
+command("task.remind", {
+  access: allow.owner("assignee_id"),
+  input: { task_id: f.ref(Task) },
+  target: { entity: Task, by: "task_id" },
+  errors: { MailDown: 503 },
+  uses_ports: ["Mail"],
+});
+```
+
+- **A [port](#events-and-ports) that fails does not give the code by itself.** The handler must catch the failure and stop with `MailDown`. When it does not, the caller gets `500 InternalError`, and is told nothing.
+- They are written as a plain number. With a `when` they are refused: the service decides a `when` before the handler has called anything.
+- Nothing is stored, and the code is never remembered for an idempotency key. The same request with the same key runs the command again. What the outside service did is not undone, and after a 504 nobody knows whether it did it. Give it something that is the same the next time, such as an id from the input, if it can use that to do the work once.
 
 ## Events and ports
 
@@ -780,6 +804,30 @@ These are warnings that only `vard build` gives, and they do not change the exit
 - `allow.self()` on another entity than `User`, and `allow.owner(field)` on a field that does not refer to `User`.
 
 When the same message holds for several places, `vard build` prints it once, with the other places under it. One wrong letter in a rule that twenty commands share is one message with twenty places.
+
+### Fields and includes that several views share
+
+Write a list that is shared with `as const`. Without it, TypeScript only knows that it holds texts, and not that they are fields of the entity. An include can be shared in the same way:
+
+```ts
+const taskFields = ["id", "title", "status"] as const;
+const person = { fields: ["name"] } as const;
+
+view("task.open", {
+  from: Task,
+  where: e.neq("row.status", "done"),
+  fields: taskFields,
+  include: { assignee: person },
+});
+view("task.mine", {
+  from: Task,
+  where: e.eq("row.assignee_id", "actor.id"),
+  fields: [...taskFields, "due_on"],
+  include: { assignee: person },
+});
+```
+
+Every list in the language can be written with `as const`: roles, clients, the values of an enum and the others.
 
 ### Lists from several files
 

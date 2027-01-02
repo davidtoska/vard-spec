@@ -1,10 +1,10 @@
 /** See chapter 2 of vard-format. */
 export type Literal = string | number | boolean;
 /** `days` moves the day of "request.today", see e.today(). No other variable can have it. */
-export type Operand = { var: string; days?: number } | { lit: Literal | Literal[] };
+export type Operand = { var: string; days?: number } | { lit: Literal | readonly Literal[] };
 export type Condition =
   | { lit: boolean }
-  | { op: "and" | "or"; args: Condition[] }
+  | { op: "and" | "or"; args: readonly Condition[] }
   | { op: "not"; arg: Condition }
   | { op: "is_null"; arg: Operand }
   | { op: CompareOp; left: Operand; right: Operand }
@@ -20,7 +20,7 @@ export type RelatedRow = Record<string, any>;
  * as a path and is not a variable, such as "row.depot.code" or "params.q", is refused: see
  * notAVariable().
  */
-export type OperandInput = Operand | Literal | Literal[];
+export type OperandInput = Operand | Literal | readonly Literal[];
 
 const ROOTS = ["actor", "request", "input", "target", "row", "param"];
 const VARIABLE = /^(row|actor|input|target|param|request)\.[A-Za-z0-9_]+$/;
@@ -90,6 +90,9 @@ function refuse(value: unknown, why: (text: string) => string | undefined): void
   if (mistake) throw new Error(mistake);
 }
 
+/** Array.isArray() does not know a list that is readonly. */
+const isList = (value: OperandInput): value is readonly Literal[] => Array.isArray(value);
+
 function operand(value: OperandInput): Operand {
   if (value === undefined) {
     throw new Error(
@@ -99,7 +102,7 @@ function operand(value: OperandInput): Operand {
   if (value === null) {
     throw new Error(`A condition cannot compare with ${value}. Use e.isNull(...).`);
   }
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     for (const item of value) refuse(item, variableInList);
     return { lit: value };
   }
@@ -128,7 +131,7 @@ const not = (arg: Condition): Condition => ({ op: "not", arg });
 
 export const e = {
   /** A fixed value, for a text that looks like a variable. */
-  lit: (lit: Literal | Literal[]): Operand => ({ lit }),
+  lit: (lit: Literal | readonly Literal[]): Operand => ({ lit }),
   var: (path: string): Operand => ({ var: path }),
   /**
    * The day of the request in the time_zone of the service, or the day so many days later. Without

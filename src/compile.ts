@@ -63,7 +63,7 @@ const mapValues = <T, R>(items: Record<string, T> | undefined, fn: (item: T, key
 const toFields = (fields: Fields | undefined, where: string, stored = false) =>
   mapValues(fields, (field, name) => toField(field, `${where}.${name}`, stored));
 
-const toWhere = (where: Condition | Condition[] | undefined): { where?: Condition } => {
+const toWhere = (where: Condition | readonly Condition[] | undefined): { where?: Condition } => {
   const list = where === undefined ? [] : [where].flat();
   return list.length === 0 ? {} : { where: e.and(...list) };
 };
@@ -76,7 +76,7 @@ function toInclude({ where, include, ...rest }: IncludeInput): Record<string, un
   };
 }
 
-function toWrites(writes: Write[], where: string): Record<string, unknown> {
+function toWrites(writes: readonly Write[], where: string): Record<string, unknown> {
   const out: Record<string, Record<string, unknown>> = {};
   for (const { entity, ...change } of writes) {
     const merged = out[entity] ?? {};
@@ -377,7 +377,7 @@ export function compile(service: ServiceInput): VardDocument {
   });
 
   const section = <D extends Named<string> & { def: any }>(
-    items: D[] | undefined,
+    items: readonly D[] | undefined,
     kind: D["__kind"],
     build: (def: D["def"], where: string) => unknown,
   ): Record<string, unknown> => {
@@ -390,7 +390,7 @@ export function compile(service: ServiceInput): VardDocument {
     }
     return out;
   };
-  const names = (refs: ({ name: string } | string)[] | undefined, where: string) =>
+  const names = (refs: readonly ({ name: string } | string)[] | undefined, where: string) =>
     (refs ?? []).map((ref) => refName(ref, where));
   const optional = (key: string, value: Record<string, unknown>) =>
     Object.keys(value).length > 0 ? { [key]: value } : {};

@@ -6,7 +6,7 @@ vard-spec and [vard-format](https://github.com/davidtoska/vard-format) always ha
 
 The language, `vard diff` and the documentation for everything that is new in vard-format: a condition on an error, totals, today, stored lists, options that a choice set starts with, and what an id belongs to. It also has what ten apps that were built by AI agents met on the way, from the open issues. The [changelog of vard-format](https://github.com/davidtoska/vard-format/blob/main/CHANGELOG.md) says what each part means.
 
-`api.txt` has the additions below, and nothing is taken away.
+`api.txt` has the additions below, and lists that are `readonly`. Nothing is taken away.
 
 ### What is different for a spec that built before
 
@@ -26,8 +26,13 @@ The language, `vard diff` and the documentation for everything that is new in va
 | `f.date().default("request.today")`, `f.date().default(e.today(14))`, `f.timestamp().default("request.now")` | A default that is the day or the time of the request. On other types the text is a value, as before |
 | `f.string().array()` on an entity | A stored list. Before, it stopped the build |
 | `options: [{ key: "road", label: "Road" }]` in `choiceSet` | What the set starts with |
+| `errors: { MailDown: 503 }` | 502, 503 and 504, for an outside service that fails. Only as a plain number, and not with a `when` |
 
 In `totals` of a view, the editor refuses a sum of a field that is not a number. It does not know that a `float` or a list cannot be summed, and in an include it knows no field names: `vard build` refuses those, with `INVALID_TOTAL` or `UNKNOWN_FIELD`. In `sort_by` of a view, the editor knows the names of the totals. New type: `Total`.
+
+### Lists written with `as const`
+
+Every list that the language reads is now `readonly` in the types, so a list of fields or an include that several views share can be written with `as const`, and need not be spread: `fields: bookFields`. This holds for views, includes, entities, enums, choice sets, commands, rules, conditions and `defineService`. What is written with the functions of the language compiles as before. Code that **changes** a list through one of these types, such as `service.views.push(...)` on a `ServiceInput`, or hands one to a function that asks for a list it can change, is now an error in TypeScript. Make a new list: `{ ...service, views: [...service.views, more] }`. Nothing is different when it runs.
 
 ### `vard diff` for what is new
 

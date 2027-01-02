@@ -6,6 +6,7 @@ import plannerApp from "vard-format/conformance/apps/planner/app.json" with { ty
 import staffApp from "vard-format/conformance/apps/staff/app.json" with { type: "json" };
 import {
   allow,
+  type CommandInput,
   choiceSet,
   command,
   compile,
@@ -18,6 +19,8 @@ import {
   f,
   forbid,
   hasMany,
+  type IncludeInput,
+  port,
   type ServiceInput,
   view,
   write,
@@ -734,4 +737,90 @@ test("the types catch wrong field names", () => {
   f.decimal(2).min(0);
   // @ts-expect-error only text has a pattern
   f.int().pattern("x");
+});
+
+test("lists written as const are taken wherever a list is read", () => {
+  const people = { fields: ["name"], sort_by: [{ field: "name", dir: "asc" }] } as const;
+  const own = { fields: ["text"], where: [e.notNull("row.text")] } as const;
+  const fields = ["id", "text"] as const;
+  const clients = ["web", "bot"] as const;
+  const roles = ["member", "admin"] as const;
+  const texts = ["a", "b"] as const;
+
+  const Kind = enumType("Kind", texts);
+  const set = choiceSet("topic", {
+    clients,
+    managed_by_roles: roles,
+    options: [{ key: "road", label: "Road" }] as const,
+  });
+  const Done = event("Done", { payload: {} });
+  const Mail = port("Mail", { methods: {} });
+  const indexes = [{ fields: ["text"], unique: true }] as const;
+  const Page = entity("Page", {
+    fields: {
+      text: f.string(),
+      kind: f.enum(Kind),
+      topic_id: f.choice(set),
+      page_id: f.ref("Page").nullable(),
+      scan: f.file({ accept: ["image/png"] as const, max_bytes: 10 }),
+    },
+    relations: { pages: hasMany("Page", "page_id") },
+    indexes,
+    visibility: {
+      row: { permit: [allow.role(...roles)] as const, forbid: [forbid.role("guest")] as const },
+      open: ["text", "page_id"] as const,
+    },
+  });
+  const input = {
+    roles: ["member", "admin", "guest"] as const,
+    types: [Kind] as const,
+    choice_sets: [set] as const,
+    entities: [Page] as const,
+    views: [
+      view("page.list", {
+        from: Page,
+        clients,
+        where: [e.in("row.text", texts), e.in("row.text", e.lit(texts))] as const,
+        fields,
+        sort_by: fields,
+        include: { pages: own, created_by: { fields: people.fields } },
+      }),
+      view("page.tree", { from: "Page", fields, include: { pages: { ...own, include: {} } } }),
+    ] as const,
+    commands: [
+      command("page.edit", {
+        access: allow.authenticated(),
+        clients,
+        reads: [Page] as const,
+        writes: [write.create(Page, ...(["text"] as const)), write.delete(Page)] as const,
+        emits: [Done] as const,
+        uses_ports: [Mail] as const,
+      }),
+    ] as const,
+    events: [Done] as const,
+    ports: [Mail] as const,
+  };
+  const doc = compile(service(input));
+  assert.deepEqual(doc.views["page.list"].fields, ["id", "text"]);
+  assert.deepEqual(doc.views["page.list"].include.pages.fields, ["text"]);
+  assert.deepEqual(doc.views["page.list"].where.args[0].right, { lit: ["a", "b"] });
+  assert.deepEqual(doc.commands["page.edit"].clients, ["web", "bot"]);
+
+  // An include can be shared as a whole, and the names in a shared list are still checked.
+  const include: Record<string, IncludeInput> = { created_by: people };
+  view("page.more", { from: Page, fields, include });
+  // @ts-expect-error there is no such field
+  view("page.wrong", { from: Page, fields: ["id", "txt"] as const });
+});
+
+test("an error can have the status of an outside service that fails, and then no when", () => {
+  const send = (errors: CommandInput["errors"]) =>
+    service({ commands: [command("note.send", { access: allow.authenticated(), errors })] });
+  const errors = { BadAnswer: 502, Down: 503, Slow: 504 };
+  assert.deepEqual(validate(compile(send(errors))).errors, []);
+  assert.deepEqual(compile(send(errors)).commands["note.send"].errors, errors);
+  for (const status of [500, 501, 505])
+    assert.deepEqual(errorsOf(send({ Down: status })), ["SCHEMA"]);
+  const when = e.eq("actor.role", "member");
+  assert.deepEqual(errorsOf(send({ Down: { status: 503, when } })), ["SCHEMA"]);
 });
